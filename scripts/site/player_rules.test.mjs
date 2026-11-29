@@ -3,7 +3,7 @@
 // address (src/utils/download.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hasNext, MAX_SKIPS, nextIndex, positionState, previousIndex, skipAfterFailure } from '../../src/lib/player_rules.ts';
+import { hasNext, MAX_SKIPS, nextIndex, positionState, previousIndex, skipAfterFailure, stoppedAfterFailures } from '../../src/lib/player_rules.ts';
 import { cannotPlay, shouldRetry } from '../../src/lib/audio_recovery.ts';
 import { downloadName, downloadSaid, withCacheBuster } from '../../src/utils/download.ts';
 
@@ -55,6 +55,33 @@ test('aTrackThatCannotBePlayedIsPassedOverAFewTimesAtMost', () => {
   // Round a repeated queue of two: once each, then it stops
   assert.equal(skipAfterFailure(1, 2, 1, true), true);
   assert.equal(skipAfterFailure(2, 2, 0, true), false);
+});
+
+test('afterPreviousATrackThatCannotBePlayedIsPassedOverBackwards', () => {
+  // 2, 5 (missing), 8: "previous" from 8 reaches 5 (index 1); the step goes on back, to 2
+  assert.equal(skipAfterFailure(1, 3, 1, false, 'previous'), true);
+  assert.equal(previousIndex(3, 1, false), 0);
+  // "next" keeps going on, as before
+  assert.equal(skipAfterFailure(1, 3, 1, false, 'next'), true);
+  assert.equal(skipAfterFailure(1, 3, 1, false), true);
+  // The first track, not repeated: nothing before it, the player stops there (not onto itself)
+  assert.equal(skipAfterFailure(1, 3, 0, false, 'previous'), false);
+  // Repeated: on back round to the last, but not round more than once nor past MAX_SKIPS
+  assert.equal(skipAfterFailure(1, 3, 0, true, 'previous'), true);
+  assert.equal(skipAfterFailure(3, 3, 0, true, 'previous'), false);
+  assert.equal(skipAfterFailure(MAX_SKIPS, 10, 5, false, 'previous'), false);
+  // A queue of one: never onto itself
+  assert.equal(skipAfterFailure(1, 1, 0, true, 'previous'), false);
+  // All of a list missing: two passed over, the third stops it (3 in a row)
+  assert.equal(skipAfterFailure(1, 5, 0, false), true);
+  assert.equal(skipAfterFailure(2, 5, 1, false), true);
+  assert.equal(skipAfterFailure(3, 5, 2, false), false);
+});
+
+test('aStopAfterSeveralTracksThatCannotBePlayedSaysHowMany', () => {
+  assert.equal(stoppedAfterFailures(2), 'تعذّر تشغيل مقطعين متتاليين، فتوقّف المشغّل. جرّب مقطعاً آخر أو أعد المحاولة لاحقاً.');
+  assert.equal(stoppedAfterFailures(3), 'تعذّر تشغيل 3 مقاطع متتالية، فتوقّف المشغّل. جرّب مقطعاً آخر أو أعد المحاولة لاحقاً.');
+  assert.match(stoppedAfterFailures(11), /11 مقطعاً متتالياً/);
 });
 
 test('theSystemIsToldThePositionOnceTheLengthIsKnown', () => {

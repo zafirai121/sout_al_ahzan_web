@@ -1446,12 +1446,13 @@ button {
     display: none !important; 
   }
 
-  /* Main content full width */
+  /* Main content full width. Only as tall as its row (no height of its own):
+     the player's row and the bottom navigation are below it, so the page's
+     end, its footer links too, is not cut off behind them (W1) */
   .main-content {
     border-radius: 0 !important;
     width: 100% !important;
     flex: 1 !important;
-    min-height: calc(100vh - 56px);
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
   }

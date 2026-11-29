@@ -3,7 +3,7 @@
 import React, { createContext, useContext, useState, ReactNode, useEffect, useRef, useSyncExternalStore } from 'react';
 import { supabase } from '@/lib/supabase';
 import { cannotPlay, MAX_ATTEMPTS, retryDelay, shouldRetry, STALL_MS } from '@/lib/audio_recovery';
-import { nextIndex, previousIndex, skipAfterFailure } from '@/lib/player_rules';
+import { nextIndex, previousIndex, skipAfterFailure, type Step } from '@/lib/player_rules';
 
 // Same counter the Flutter app bumps (Supabase RPC increment_listens)
 const recordListen = (trackId: string) => {
@@ -27,10 +27,13 @@ export interface Track {
 // track is never two (twice in the recent list, or "not playing" while it plays)
 const asTrack = (t: Track): Track => ({ ...t, id: String(t.id) });
 
-/** A track that could not be played (missing, or not audio): passed over for the next, or the player stopped at it. */
+/** A track that could not be played (missing, or not audio): passed over (the way the player was going), or the player stopped at it. */
 export interface PlayFailure {
   title: string;
-  skipped: boolean;
+  /** Passed over to the next or the previous track; null: the player stopped at it */
+  skipped: Step | null;
+  /** How many in a row could not be played, this one included */
+  inRow: number;
 }
 
 // An autoplay refusal (no tap behind it): the controls go back to "play"
@@ -171,6 +174,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   // Store the latest playNext function
   const playNextRef = useRef<(() => void) | null>(null);
+  // The way the player last went in the queue, and the step past a track that
+  // cannot be played (that same way: after "previous", back to an earlier one)
+  const stepRef = useRef<Step>('next');
+  const skipRef = useRef<((step: Step) => void) | null>(null);
 
   // A listen is counted once per track, the first time its audio actually
   // starts playing (pause/resume of the same track doesn't count again)
@@ -305,17 +312,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         recover();
         return;
       }
-      // A file that can't be played at all (missing, gone, not audio): the next
-      // one plays, as long as there is one and the failures don't run on; else
-      // the player stops at it, with the play button back
+      // A file that can't be played at all (missing, gone, not audio): the one
+      // after it plays (before it, when "previous" led here), as long as there
+      // is one and the failures don't run on; else the player stops at it, with
+      // the play button back. It never played, so no listen was counted for it
       if (!cannotPlay(audio.error?.code, r.started)) return;
       failedInRow.current += 1;
       const q = queueInfo.current;
-      const skipped = isPlayingRef.current && skipAfterFailure(failedInRow.current, q.length, q.at, q.repeat);
+      const step = stepRef.current;
+      const skipped = isPlayingRef.current && skipAfterFailure(failedInRow.current, q.length, q.at, q.repeat, step);
       window.clearTimeout(failureTimer.current);
-      setFailure({ title: track.title, skipped });
+      setFailure({ title: track.title, skipped: skipped ? step : null, inRow: failedInRow.current });
       failureTimer.current = window.setTimeout(() => setFailure(null), 6000);
-      if (skipped) playNextRef.current?.();
+      if (skipped) skipRef.current?.(step);
       else setIsPlaying(false);
     });
 
@@ -475,8 +484,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setIsPlaying(true);
   };
 
+  // A track, a list, the buttons, a headset, the lock screen: a choice of
+  // theirs, so a new count of tracks in a row that could not be played (the
+  // steps past such tracks keep counting, so they stop after MAX_SKIPS)
+  const chosen = (step: Step) => {
+    failedInRow.current = 0;
+    stepRef.current = step;
+  };
+
   const playTrack = (given: Track) => {
     const track = asTrack(given);
+    chosen('next');
     setCurrentTrack(track);
     setIsPlaying(true);
     if (!queue.find(t => t.id === track.id)) {
@@ -489,6 +507,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const playQueue = (given: Track[], startIndex: number = 0) => {
     const tracks = given.map(asTrack);
+    chosen('next');
     setQueue(tracks);
     setCurrentIndex(startIndex);
     setCurrentTrack(tracks[startIndex]);
@@ -499,7 +518,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setQueue(prevQueue => [...prevQueue, asTrack(track)]);
   };
 
-  const playNext = () => {
+  // One step on in the queue (a choice, or past a track that cannot be played)
+  const stepNext = () => {
+    stepRef.current = 'next';
     if (activeQueue.length === 0) return;
     const at = nextIndex(activeQueue.length, activeIndex, isRepeat);
     if (at === null) {
@@ -517,11 +538,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setIsPlaying(true);
   };
 
-  useEffect(() => {
-    playNextRef.current = playNext;
-  }, [playNext]);
-
-  const playPrevious = () => {
+  // One step back
+  const stepPrevious = () => {
+    stepRef.current = 'previous';
     if (activeQueue.length === 0) return;
     const at = previousIndex(activeQueue.length, activeIndex, isRepeat);
     if (at === null) return;
@@ -535,6 +554,21 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setCurrentIndex(queue.findIndex(t => t.id === prevTrack.id));
     setIsPlaying(true);
   };
+
+  // "Next" and "previous" as they are pressed (and the next track when one ends)
+  const playNext = () => {
+    chosen('next');
+    stepNext();
+  };
+  const playPrevious = () => {
+    chosen('previous');
+    stepPrevious();
+  };
+
+  useEffect(() => {
+    playNextRef.current = playNext;
+    skipRef.current = (step) => (step === 'previous' ? stepPrevious() : stepNext());
+  });
 
   const togglePlayPause = () => {
     if (currentTrack) {

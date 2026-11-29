@@ -15,7 +15,7 @@ import { usePlayer } from '@/context/PlayerContext';
 import { usePlaylists } from '@/context/PlaylistContext';
 import { downloadSaid, downloadTrack } from '@/utils/download';
 import { thumb } from '@/utils/image';
-import { hasNext as leadsOn, positionState } from '@/lib/player_rules';
+import { hasNext as leadsOn, positionState, stoppedAfterFailures } from '@/lib/player_rules';
 import { countOf, MINUTES, SECONDS } from '@/utils/plural';
 import './player.css';
 
@@ -226,7 +226,12 @@ export default function PlayerBar() {
     say(downloadSaid(result));
   };
   // A track passed over: said until the next one has been playing a moment
-  const passedOver = failure?.skipped ? `تعذّر تشغيل «${failure.title}»، فانتقل المشغّل إلى المقطع التالي.` : '';
+  // (the one after it, or the one before it when "previous" led to it)
+  const passedOver = failure?.skipped
+    ? `تعذّر تشغيل «${failure.title}»، فانتقل المشغّل إلى المقطع ${failure.skipped === 'previous' ? 'السابق' : 'التالي'}.`
+    : '';
+  // Stopped after several in a row could not be played: said as such
+  const stoppedAfterRow = failure && !failure.skipped && failure.inRow > 1 ? stoppedAfterFailures(failure.inRow) : '';
 
   return (
     <footer className="player" aria-label="المشغّل">
@@ -289,7 +294,7 @@ export default function PlayerBar() {
           <span className="player-time">{clock(duration)}</span>
         </div>
         <p className="player-status" role="status">
-          {failed ? 'تعذّر تشغيل هذا المقطع. جرّب مقطعاً آخر أو أعد المحاولة لاحقاً.' : passedOver || note}
+          {failed ? stoppedAfterRow || 'تعذّر تشغيل هذا المقطع. جرّب مقطعاً آخر أو أعد المحاولة لاحقاً.' : passedOver || note}
         </p>
       </div>
 

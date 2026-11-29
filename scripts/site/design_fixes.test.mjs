@@ -16,6 +16,13 @@ test('thePageEndsAboveTheBottomNavigation', () => {
   // W8: no made-up property; the device's edge is padding
   assert.doesNotMatch(css, /safe-area-inset-bottom\s*:/);
   assert.match(css, /padding: 0 8px env\(safe-area-inset-bottom, 0px\);/);
+  // W1, the page's end: up to 900px the content box has no height of its own
+  // (it was the window's less the header, so its last part, the footer links,
+  // was cut off under the player's row and the bottom bar)
+  const narrow = css.slice(css.indexOf('@media (max-width: 900px)'));
+  const mainContent = narrow.match(/\.main-content\s*\{[^}]*\}/)[0];
+  assert.doesNotMatch(mainContent, /min-height/);
+  assert.match(mainContent, /flex: 1 !important;/);
 });
 
 test('zoomingIsAllowed', () => {
