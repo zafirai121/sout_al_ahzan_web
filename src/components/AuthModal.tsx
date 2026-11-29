@@ -8,27 +8,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { lockEnds, SignIn, signInWithGate } from '@/lib/login';
+import { errorText } from '@/lib/auth_errors';
+import { returnAddress } from '@/lib/auth_return';
 import Turnstile from '@/components/Turnstile';
 import './AuthModal.css';
 import { ArrowRight, Check, CircleX, Eye, EyeOff, Lock, Mail, User, X } from 'lucide-react';
 
 type Said = { text: string; error: boolean };
 
-/** What the auth service said, in the app's words */
-function errorText(raw: string, status?: number): string {
-  const m = raw.toLowerCase();
-  if (m.includes('invalid login') || m.includes('invalid_credentials')) return 'البريد الإلكتروني أو كلمة المرور غير صحيحة';
-  if (m.includes('already registered') || m.includes('already been registered') || m.includes('user_already_exists')) return 'هذا البريد الإلكتروني مسجل مسبقاً، سجّل الدخول بدلاً من ذلك';
-  if (m.includes('not confirmed')) return 'يرجى تأكيد البريد الإلكتروني أولاً من الرسالة التي وصلتك';
-  if (status === 429 || m.includes('rate limit') || m.includes('security purposes')) return 'محاولات كثيرة، انتظر قليلاً ثم حاول مجدداً';
-  if (m.includes('invalid format') || m.includes('valid email') || m.includes('email_address_invalid')) return 'صيغة البريد الإلكتروني غير صحيحة';
-  if (m.includes('password')) return 'كلمة المرور ضعيفة، اختر كلمة أطول وأقوى';
-  if (m.includes('signup') && m.includes('disabled')) return 'إنشاء الحسابات متوقف حالياً';
-  return 'حدث خطأ، يرجى المحاولة مجدداً';
-}
-
 /** A field as the app's: a pill, the icon at its start, the hint inside; a password can be shown. */
-function AuthField({ icon, hint, value, onChange, type = 'text', autoComplete, secret = false, inputRef }: {
+export function AuthField({ icon, hint, value, onChange, type = 'text', autoComplete, secret = false, inputRef }: {
   icon: React.ReactNode;
   hint: string;
   value: string;
@@ -179,7 +168,9 @@ export default function AuthModal({ onClose, initialIsLogin = true }: { onClose:
       const { data, error } = await supabase.auth.signUp({
         email: e,
         password,
-        options: { data: { full_name: name.trim() || e.split('@')[0] }, captchaToken: token || undefined },
+        // The name only when they gave one: never a part of their e-mail, which
+        // the account's profile would otherwise carry as its name
+        options: { data: name.trim() ? { full_name: name.trim() } : {}, captchaToken: token || undefined },
       });
       setRound(n => n + 1);
       if (error) throw error;
@@ -204,12 +195,13 @@ export default function AuthModal({ onClose, initialIsLogin = true }: { onClose:
     });
   };
 
-  // Google or Facebook: their page, then back to this one signed in
+  // Google or Facebook: their page, then back to this one signed in (without
+  // this page's own #part: the session comes back in one)
   const social = (provider: 'google' | 'facebook') => attempt(async () => {
     const { error } = await supabase.auth.signInWithOAuth({
       provider,
       options: {
-        redirectTo: window.location.href,
+        redirectTo: returnAddress(window.location),
         // Google's account chooser every time, as in the app
         ...(provider === 'google' ? { queryParams: { prompt: 'select_account' } } : {}),
       },

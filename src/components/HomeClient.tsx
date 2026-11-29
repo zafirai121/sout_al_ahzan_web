@@ -9,6 +9,7 @@ import { usePlaylists } from '@/context/PlaylistContext';
 import { CategoryTiles, NewReleaseCard, RecentTracks, ReciterCard, Shelf, TrackCard, TrackColumns } from '@/components/home/HomeParts';
 import { CategoryShelf, FansOf, MadeForYou, MoreFromReciters, NewReciters, ReciterOfTheDay, Seed } from '@/components/home/HomeExtras';
 import '@/components/home/home.css';
+import { useBrowserValue } from '@/utils/browser_value';
 
 interface HomeClientProps {
   poems: DbAudioTrack[];
@@ -84,18 +85,16 @@ export default function HomeClient(initialData: HomeClientProps) {
   // The page is built once at deploy time, on the server's day; the visitor's
   // day is only known in the browser. Set after mount so both render the same
   // HTML (otherwise React error #418 on every visit).
-  const [dayLine, setDayLine] = useState('');
-  useEffect(() => setDayLine(dailyMessage()), []);
+  const dayLine = useBrowserValue(dailyMessage, '');
 
   // The tall cards' reciters, picked once, from what the listener had heard
   // when the page opened. Every track played moves its reciter to the front of
   // the recent list; following it would rebuild those sections, emptied and
   // reordered under the pointer, every few tracks of a mix. They renew on the
   // next visit.
+  // (Picked while drawing, once: React draws again at once with them.)
   const [picks, setPicks] = useState<Picks | null>(null);
-  useEffect(() => {
-    if (recentLoaded && !picks) setPicks(pickSeeds(recentTracks, popularPoems));
-  }, [recentLoaded, recentTracks, popularPoems, picks]);
+  if (recentLoaded && !picks) setPicks(pickSeeds(recentTracks, popularPoems));
 
   return (
     <div className="content-inner home">

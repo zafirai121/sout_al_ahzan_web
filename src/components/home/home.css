@@ -253,6 +253,19 @@
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
 }
 .home-category:hover { filter: brightness(1.15); }
+/* The name stays inside its tile at every width and zoom: it may take a
+   second line, and its size follows the tile's own width (W2) */
+.home-category { container-type: inline-size; min-width: 0; overflow: hidden; }
+.home-category-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: clamp(var(--text-md), 9cqi, var(--text-xl));
+}
+/* A narrow tile (911 or so, or zoomed in) gives the name the whole tile: the
+   icon goes, rather than leave the name a sliver to break in */
+@container (max-width: 200px) {
+  .home-category-icon { display: none; }
+}
 
 /* ---------- What the listener heard last: three columns of rows ---------- */
 .home-recent {
@@ -329,8 +342,17 @@ a.home-recent-sub:hover { color: var(--text-bright); text-decoration: underline;
   border-radius: var(--radius-lg);
   background: var(--bg-highlight);
 }
-/* Its place kept while it loads, first on the page (the height it comes at) */
-.home-spotlight--loading { height: 380px; }
+/* Its place kept while it loads, first on the page (the height it comes at),
+   with the shimmer every loading card has, so it reads as loading (W3) */
+.home-spotlight--loading {
+  height: 380px;
+  background-color: var(--bg-highlight);
+  background-image: linear-gradient(to right, transparent 0%, rgba(255, 255, 255, 0.05) 20%, transparent 40%, transparent 100%);
+  background-repeat: no-repeat;
+  background-size: 1000px 100%;
+  animation: shimmer 1.5s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { .home-spotlight--loading { animation: none; } }
 .home-spotlight-head { grid-area: head; align-self: start; }
 .home-spotlight-head h2 { font-size: var(--text-2xl); font-weight: 800; line-height: 1.3; color: var(--text-bright); }
 .home-spotlight .quick-tracks { grid-area: tracks; }
@@ -361,8 +383,19 @@ a.home-recent-sub:hover { color: var(--text-bright); text-decoration: underline;
 .home-spotlight-name:hover { text-decoration: underline; }
 .home-spotlight-count { font-size: var(--text-lg); color: var(--text-base); }
 .home-spotlight-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 14px; }
+/* A button's words on one line: in a narrow box the second button goes under
+   the first instead (N2) */
+.home-spotlight-actions > * { white-space: nowrap; }
+/* Narrow, side by side (800 or so): a smaller photo leaves the name its room */
+@container (min-width: 761px) and (max-width: 900px) {
+  .home-spotlight-who { gap: 16px; }
+  .home-spotlight-who img { width: 120px; }
+  .home-spotlight-name { font-size: 26px; }
+}
 @container (max-width: 760px) {
   .home-spotlight { grid-template-columns: 1fr; grid-template-rows: auto; grid-template-areas: "head" "who" "tracks"; }
+  /* One above the other it is taller: its place kept at that height (no jump, W3) */
+  .home-spotlight--loading { height: 622px; }
 }
 
 /* ---------- More from a reciter: tall cards, the cover filling them ---------- */

@@ -74,7 +74,11 @@ export async function onRequestPost({ request, env }) {
   }
 
   const res = await db(env, `audio_library?id=eq.${trackId}`, { method: 'PATCH', body: JSON.stringify(fields) });
-  if (!res.ok) return json({ error: 'database update failed', detail: await res.text() }, 502);
+  if (!res.ok) {
+    // The database's own words stay in the server's log, never in the answer
+    console.error('update-track: update failed', res.status, await res.text().catch(() => ''));
+    return json({ error: 'database update failed' }, 502);
+  }
   const [updated] = await res.json();
   await dropCards(request);
   return json({ track: updated });

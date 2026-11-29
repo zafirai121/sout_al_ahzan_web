@@ -39,18 +39,26 @@ function trackQuery(words: string[], from: number) {
   return q.order('listen_count', { ascending: false, nullsFirst: false }).order('id', { ascending: false }).range(from, from + PAGE - 1);
 }
 
+const SEARCHING: Found = { status: 'loading' };
+const NO_ROWS: DbAudioTrack[] = [];
+
 function Results({ query }: { query: string }) {
   const { playQueue } = usePlayer();
-  const [found, setFound] = useState<Found>({ status: 'loading' });
-  const [tab, setTab] = useState<Tab>('all');
   const [attempt, setAttempt] = useState(0);
   const [more, setMore] = useState(false);
   const words = useMemo(() => searchPatterns(query), [query]);
+  // What was found, and the tab chosen, for the search (and try) they belong
+  // to: another search is loading, on "all", until its own results come
+  const asked = `${query}\u0001${attempt}`;
+  const [result, setResult] = useState<{ asked: string; found: Found } | null>(null);
+  const found: Found = result?.asked === asked ? result.found : SEARCHING;
+  const [chosen, setChosen] = useState<{ asked: string; tab: Tab } | null>(null);
+  const tab: Tab = chosen?.asked === asked ? chosen.tab : 'all';
+  const setTab = (next: Tab) => setChosen({ asked, tab: next });
 
   useEffect(() => {
     let live = true;
-    setFound({ status: 'loading' });
-    setTab('all');
+    const setFound = (next: Found) => setResult({ asked, found: next });
     let reciters = supabase.from('reciters').select('id,name,image_url').neq('name', NOT_A_RECITER);
     for (const w of words) reciters = reciters.filter('name', 'imatch', w);
     Promise.all([trackQuery(words, 0), reciters.order('name').limit(24)])
@@ -63,9 +71,9 @@ function Results({ query }: { query: string }) {
         if (live) setFound({ status: 'failed' });
       });
     return () => { live = false; };
-  }, [words, attempt]);
+  }, [words, attempt, asked]);
 
-  const tracks = found.status === 'ready' ? found.tracks : [];
+  const tracks = found.status === 'ready' ? found.tracks : NO_ROWS;
   const list = useMemo(() => tracks.map(row => ({ row, track: getTrackData(row) })), [tracks]);
   const queue = useMemo(() => list.map(e => e.track).filter(t => t.audioUrl), [list]);
 
@@ -74,7 +82,11 @@ function Results({ query }: { query: string }) {
     setMore(true);
     const { data } = await trackQuery(words, found.tracks.length);
     setMore(false);
-    if (data) setFound({ ...found, tracks: [...found.tracks, ...(data as DbAudioTrack[])] });
+    if (!data) return;
+    // Onto the results they were read for (not a search made meanwhile)
+    setResult(r => (r && r.asked === asked && r.found.status === 'ready'
+      ? { asked, found: { ...r.found, tracks: [...r.found.tracks, ...(data as DbAudioTrack[])] } }
+      : r));
   };
 
   if (found.status === 'loading') {

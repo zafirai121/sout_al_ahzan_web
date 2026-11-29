@@ -5,7 +5,7 @@
 // download, the side panels and the volume. The keyboard's space bar and the
 // computer's own media keys and controls work it too.
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import {
   CircleArrowDown, Heart, ListMusic, LoaderCircle, Pause, Play, Repeat, Shuffle,
@@ -13,10 +13,28 @@ import {
 } from 'lucide-react';
 import { usePlayer } from '@/context/PlayerContext';
 import { usePlaylists } from '@/context/PlaylistContext';
-import { downloadTrack } from '@/utils/download';
+import { downloadSaid, downloadTrack } from '@/utils/download';
 import { thumb } from '@/utils/image';
+import { hasNext as leadsOn, positionState } from '@/lib/player_rules';
 import { countOf, MINUTES, SECONDS } from '@/utils/plural';
 import './player.css';
+
+// Whether this browser lets a page set the volume: iPhones and iPads don't
+// (their own buttons do), so the slider is not offered there, only mute
+let volumeWorks: boolean | null = null;
+const canSetVolume = () => {
+  if (volumeWorks === null) {
+    try {
+      const probe = new Audio();
+      probe.volume = 0.5;
+      volumeWorks = Math.abs(probe.volume - 0.5) < 0.01;
+    } catch {
+      volumeWorks = true;
+    }
+  }
+  return volumeWorks;
+};
+const noChange = () => () => {};
 
 const clock = (seconds: number) => {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
@@ -36,7 +54,11 @@ const spoken = (seconds: number) => {
   return rest ? `${countOf(m, MINUTES)} و${countOf(rest, SECONDS)}` : countOf(m, MINUTES);
 };
 
-/** A native slider (keyboard and screen readers work), filled from the left. */
+/**
+ * A native slider (keyboard and screen readers work), filled from the left.
+ * A drag is let go however it ends: released, cancelled by the system, or
+ * the slider left (a release outside it may never reach it).
+ */
 function Slider({ value, max, label, valueText, onInput, onCommit, className = '' }: {
   value: number;
   max: number;
@@ -57,6 +79,11 @@ function Slider({ value, max, label, valueText, onInput, onCommit, className = '
       value={Math.min(value, max || 1)}
       onChange={e => onInput(Number(e.target.value))}
       onPointerUp={onCommit}
+      onPointerCancel={onCommit}
+      onLostPointerCapture={onCommit}
+      onMouseUp={onCommit}
+      onTouchEnd={onCommit}
+      onBlur={onCommit}
       onKeyUp={onCommit}
       aria-label={label}
       aria-valuetext={valueText}
@@ -70,12 +97,15 @@ export default function PlayerBar() {
   const {
     currentTrack, isPlaying, togglePlayPause, setPlaying, toggleShuffle, isShuffle,
     playPrevious, playNext, activeQueue, toggleRepeat, isRepeat, contextView,
-    toggleNowPlaying, toggleQueue, duration, audioRef, volume, isMuted, seekTo, setVolume, setIsMuted,
+    toggleNowPlaying, toggleQueue, duration, audioRef, volume, isMuted, seekTo, setVolume, setIsMuted, failure,
   } = player;
   const { toggleLike, isLiked } = usePlaylists();
+  const volumeAdjustable = useSyncExternalStore(noChange, canSetVolume, () => true);
 
   const [time, setTime] = useState(0);
-  const [scrub, setScrub] = useState<number | null>(null);
+  // A drag of the position, for the track it was made on (another track
+  // starting meanwhile doesn't take it)
+  const [scrub, setScrub] = useState<{ id: string; at: number } | null>(null);
   const [buffering, setBuffering] = useState(false);
   const [failed, setFailed] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -86,7 +116,14 @@ export default function PlayerBar() {
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
-    const tick = () => setTime(audio.currentTime);
+    const tick = () => {
+      setTime(audio.currentTime);
+      // The system's "now playing" shows where it is, and lets it be moved
+      const state = positionState(audio.duration, audio.currentTime, audio.playbackRate);
+      if (state && 'mediaSession' in navigator && navigator.mediaSession.setPositionState) {
+        try { navigator.mediaSession.setPositionState(state); } catch { /* not offered here */ }
+      }
+    };
     const start = () => { setFailed(false); setBuffering(true); setTime(0); };
     const wait = () => setBuffering(true);
     const ready = () => setBuffering(false);
@@ -102,8 +139,11 @@ export default function PlayerBar() {
   }, [audioRef, currentTrack?.id]);
 
   // The computer's own media keys and the system's "now playing" controls
+  // The player as last drawn, for the system's controls (kept after each draw, never during it)
   const latest = useRef(player);
-  latest.current = player;
+  useLayoutEffect(() => {
+    latest.current = player;
+  });
   useEffect(() => {
     if (!('mediaSession' in navigator) || !currentTrack) return;
     const art = currentTrack.imageUrl ? thumb(currentTrack.imageUrl, 512) : undefined;
@@ -117,7 +157,11 @@ export default function PlayerBar() {
       ['play', () => latest.current.setPlaying(true)],
       ['pause', () => latest.current.setPlaying(false)],
       ['previoustrack', () => latest.current.playPrevious()],
-      ['nexttrack', () => latest.current.playNext()],
+      // At the end of the queue "next" leads nowhere: it doesn't stop what plays
+      ['nexttrack', () => {
+        const p = latest.current;
+        if (leadsOn(p.activeQueue.length, p.activeQueue.findIndex(t => t.id === p.currentTrack?.id), p.isRepeat)) p.playNext();
+      }],
       ['seekto', d => { if (d.seekTime != null) latest.current.seekTo(d.seekTime); }],
     ];
     for (const [action, handler] of handlers) {
@@ -155,10 +199,11 @@ export default function PlayerBar() {
     );
   }
 
-  const shown = scrub ?? time;
+  const dragged = scrub && scrub.id === currentTrack.id ? scrub.at : null;
+  const shown = dragged ?? time;
   const liked = isLiked(currentTrack.id);
   const at = activeQueue.findIndex(t => t.id === currentTrack.id);
-  const hasNext = isRepeat ? activeQueue.length > 1 : at >= 0 && at < activeQueue.length - 1;
+  const hasNext = leadsOn(activeQueue.length, at, isRepeat);
   const hasPrevious = activeQueue.length > 1;
   const level = isMuted ? 0 : volume;
   const reciterHref = currentTrack.reciterId
@@ -167,9 +212,10 @@ export default function PlayerBar() {
 
   const commitScrub = () => {
     if (scrub == null) return;
-    seekTo(scrub);
-    setTime(scrub);
     setScrub(null);
+    if (dragged == null) return; // made on a track that has since ended
+    seekTo(dragged);
+    setTime(dragged);
   };
   const download = async () => {
     if (downloading) return;
@@ -177,8 +223,10 @@ export default function PlayerBar() {
     setNote('جارٍ التنزيل…');
     const result = await downloadTrack(currentTrack.audioUrl, `${currentTrack.title} - ${currentTrack.artist}`);
     setDownloading(false);
-    say(result === 'SUCCESS' ? 'نُزّل المقطع' : 'فُتح المقطع في نافذة جديدة لتنزيله منها');
+    say(downloadSaid(result));
   };
+  // A track passed over: said until the next one has been playing a moment
+  const passedOver = failure?.skipped ? `تعذّر تشغيل «${failure.title}»، فانتقل المشغّل إلى المقطع التالي.` : '';
 
   return (
     <footer className="player" aria-label="المشغّل">
@@ -235,13 +283,13 @@ export default function PlayerBar() {
             max={duration}
             label="موضع التشغيل"
             valueText={`${spoken(shown)} من ${spoken(duration)}`}
-            onInput={v => setScrub(v)}
+            onInput={v => setScrub({ id: currentTrack.id, at: v })}
             onCommit={commitScrub}
           />
           <span className="player-time">{clock(duration)}</span>
         </div>
         <p className="player-status" role="status">
-          {failed ? 'تعذّر تشغيل هذا المقطع. جرّب مقطعاً آخر أو أعد المحاولة لاحقاً.' : note}
+          {failed ? 'تعذّر تشغيل هذا المقطع. جرّب مقطعاً آخر أو أعد المحاولة لاحقاً.' : passedOver || note}
         </p>
       </div>
 
@@ -259,14 +307,16 @@ export default function PlayerBar() {
           <button type="button" className="player-btn" onClick={() => setIsMuted(!isMuted)} aria-label={isMuted ? 'إلغاء الكتم' : 'كتم الصوت'} title={isMuted ? 'إلغاء الكتم' : 'كتم الصوت'}>
             {level === 0 ? <VolumeX size={18} /> : level < 0.5 ? <Volume1 size={18} /> : <Volume2 size={18} />}
           </button>
-          <Slider
-            className="player-level"
-            value={level}
-            max={1}
-            label="مستوى الصوت"
-            valueText={`${Math.round(level * 100)}٪`}
-            onInput={v => { setVolume(v); if (v > 0 && isMuted) setIsMuted(false); }}
-          />
+          {volumeAdjustable ? (
+            <Slider
+              className="player-level"
+              value={level}
+              max={1}
+              label="مستوى الصوت"
+              valueText={`${Math.round(level * 100)}٪`}
+              onInput={v => { setVolume(v); if (v > 0 && isMuted) setIsMuted(false); }}
+            />
+          ) : null}
         </div>
       </div>
     </footer>

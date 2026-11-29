@@ -18,7 +18,7 @@ import { isOwner } from '@/lib/release_settings';
 import { QuickTracks, Shelf, TrackCard } from '@/components/home/HomeParts';
 import { formatDuration, getTrackData } from '@/utils/data_mapper';
 import { CATEGORY_LIST, CATEGORY_VALUES, categoryCode } from '@/utils/categories';
-import { downloadTrack } from '@/utils/download';
+import { downloadSaid, downloadTrack } from '@/utils/download';
 import { thumb } from '@/utils/image';
 import { paletteStyle, usePalette } from '@/utils/palette';
 import { countOf, LISTENS } from '@/utils/plural';
@@ -73,11 +73,22 @@ export default function TrackClient() {
   const { playQueue, addToQueue, currentTrack, isPlaying, togglePlayPause } = usePlayer();
   const { toggleLike, isLiked } = usePlaylists();
 
-  const [state, setState] = useState<State>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
-  const [related, setRelated] = useState<Related>(NO_RELATED);
+  // What was read (the track, what goes with it) and what was said, for the
+  // track (and try) it belongs to: another track is loading, with none of the
+  // last one's, until its own comes; an id that is no number is no track
+  const readFor = `${id}\u0001${attempt}`;
+  const [read, setRead] = useState<{ readFor: string; state: State; related: Related } | null>(null);
+  const mine = read?.readFor === readFor ? read : null;
+  const state: State = !/^\d+$/.test(id) ? { status: 'missing' } : mine?.state ?? { status: 'loading' };
+  const related = mine?.related ?? NO_RELATED;
+  const setState = (next: State) => setRead(r => ({ readFor, state: next, related: r?.readFor === readFor ? r.related : NO_RELATED }));
   const [adding, setAdding] = useState(false);
-  const [note, setNote] = useState('');
+  const [said, setSaid] = useState<{ readFor: string; text: string } | null>(null);
+  const note = said?.readFor === readFor ? said.text : '';
+  const setNote = (next: string | ((before: string) => string)) =>
+    setSaid(s => ({ readFor, text: typeof next === 'function' ? next(s?.readFor === readFor ? s.text : '') : next }));
+  const setRelated = (found: Related) => setRead(r => (r?.readFor === readFor ? { ...r, related: found } : r));
   const [downloading, setDownloading] = useState(false);
   // The owner's edit: from the button, or opened at once from a ⋮ menu (?edit=1)
   const owner = isOwner(useAuth().user);
@@ -85,14 +96,10 @@ export default function TrackClient() {
   const [editClosed, setEditClosed] = useState(false);
 
   useEffect(() => {
-    if (!/^\d+$/.test(id)) {
-      setState({ status: 'missing' });
-      return;
-    }
+    if (!/^\d+$/.test(id)) return;
     let live = true;
-    setState({ status: 'loading' });
-    setRelated(NO_RELATED);
-    setNote('');
+    const key = `${id}\u0001${attempt}`;
+    const setState = (next: State) => setRead({ readFor: key, state: next, related: NO_RELATED });
     (async () => {
       const { data: row, error } = await supabase.from('audio_library').select(`${COLUMNS},lyrics,occasion,year,location`).eq('id', id).maybeSingle();
       if (error) throw error;
@@ -100,7 +107,7 @@ export default function TrackClient() {
       if (!row) return setState({ status: 'missing' });
       setState({ status: 'ready', row });
       const found = await readRelated(row);
-      if (live) setRelated(found);
+      if (live) setRead(r => (r?.readFor === key ? { ...r, related: found } : r));
     })().catch(e => {
       console.error('Failed to load track:', e);
       if (live) setState({ status: 'failed' });
@@ -184,7 +191,7 @@ export default function TrackClient() {
     setNote('جارٍ التنزيل…');
     const result = await downloadTrack(track.audioUrl, `${track.title} - ${track.artist}`);
     setDownloading(false);
-    say(result === 'SUCCESS' ? 'نُزّل المقطع' : 'فُتح المقطع في نافذة جديدة لتنزيله منها');
+    say(downloadSaid(result));
   };
 
   const reciterId = row.reciter_id ? String(row.reciter_id) : '';

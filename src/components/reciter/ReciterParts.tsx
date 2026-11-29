@@ -254,11 +254,20 @@ export function ReciterTracks({ name, entries, albums, album, onAlbum, actions }
   const [sort, setSort] = useState<Sort>(album ? 'order' : 'recent');
   const [shown, setShown] = useState(FIRST);
 
-  // A release plays in its own order; leaving it goes back to the newest first
-  useEffect(() => {
+  // A release plays in its own order; leaving it goes back to the newest first.
+  // And another list (release, section, search or order) starts from its top.
+  // Both worked out while drawing, when what they follow changes
+  const [sortFor, setSortFor] = useState(album);
+  if (album !== sortFor) {
+    setSortFor(album);
     setSort(s => (album ? 'order' : s === 'order' ? 'recent' : s));
-  }, [album]);
-  useEffect(() => setShown(FIRST), [album, category, query, sort]);
+  }
+  const listKey = [album ?? '', category, query, sort].join('\u0001');
+  const [shownFor, setShownFor] = useState(listKey);
+  if (listKey !== shownFor) {
+    setShownFor(listKey);
+    setShown(FIRST);
+  }
 
   const categories = useMemo(
     () => CATEGORY_LIST

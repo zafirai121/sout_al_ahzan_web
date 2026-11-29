@@ -13,6 +13,7 @@ import { usePlayer } from '@/context/PlayerContext';
 import { thumb } from '@/utils/image';
 import { countOf, PLAYLISTS, TRACKS } from '@/utils/plural';
 import { useRecentReciters } from '@/utils/recent_reciters';
+import { useStoredText } from '@/utils/browser_value';
 import { ArrowDownUp, Check, ChevronDown, Ellipsis, Folder, FolderInput, FolderOutput, FolderPlus, Heart, Library, ListMusic, Music, Pencil, Pin, Plus, Search, Trash2, Upload, UserRound, X } from 'lucide-react';
 import './AuthModal.css';
 import './sidebar.css';
@@ -222,7 +223,9 @@ export default function SideBar() {
   const reciters = useRecentReciters();
   const router = useRouter();
   const [filter, setFilter] = useState<Filter>(null);
-  const [sort, setSort] = useState<Sort>('recent');
+  // The order they chose, kept in this browser
+  const [storedSort, keepSort] = useStoredText(SORT_KEY);
+  const sort: Sort = storedSort === 'name' ? 'name' : 'recent';
   const [open, setOpen] = useState<string[]>([]); // the folders shown open
   const [menu, setMenu] = useState<Menu | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -230,18 +233,7 @@ export default function SideBar() {
   const [dropOn, setDropOn] = useState<string | null>(null); // the folder ('' the library) it is dragged over
   const opener = useRef<HTMLElement | null>(null); // what opened the menu: focused again when it closes
 
-  // The order they chose, kept in this browser
-  useEffect(() => {
-    try {
-      if (localStorage.getItem(SORT_KEY) === 'name') setSort('name');
-    } catch (e) {}
-  }, []);
-  const chooseSort = (next: Sort) => {
-    setSort(next);
-    try {
-      localStorage.setItem(SORT_KEY, next);
-    } catch (e) {}
-  };
+  const chooseSort = (next: Sort) => keepSort(next);
   // The lists keep the order they were made in: the newest are last
   const sorted = <T extends { name: string }>(list: T[]) =>
     sort === 'name' ? [...list].sort((a, b) => a.name.localeCompare(b.name, 'ar')) : [...list].reverse();

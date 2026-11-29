@@ -197,6 +197,14 @@ button {
   font-weight: inherit;
   transition: color 0.2s;
 }
+/* The header's text links and buttons: a target 24px high at least (WCAG 2.2, W9) */
+.top-link,
+.top-link-auth {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding-block: 4px;
+}
 .top-link:hover {
   color: var(--text-bright);
   transform: scale(1.04);
@@ -1390,8 +1398,10 @@ button {
 
 /* 1. Mobile & Tablet Overrides (Max Width: 900px) */
 @media (max-width: 900px) {
+  /* The bottom navigation is fixed over the page's foot: the page (its content
+     and the player row) ends above it, so nothing is hidden behind it (W1) */
   .app-container {
-    padding: 0;
+    padding: 0 0 calc(60px + env(safe-area-inset-bottom, 0px));
     gap: 0;
   }
 
@@ -1614,14 +1624,14 @@ button {
     bottom: 0;
     left: 0;
     right: 0;
-    height: 60px;
+    /* Its 60px, and under them the device's own edge (phones with a home bar) (W8) */
+    height: calc(60px + env(safe-area-inset-bottom, 0px));
     background: rgba(18, 18, 18, 0.97);
     border-top: 1px solid rgba(255,255,255,0.1);
     z-index: 1000;
     justify-content: space-around;
     align-items: center;
-    padding: 0 8px;
-    safe-area-inset-bottom: env(safe-area-inset-bottom);
+    padding: 0 8px env(safe-area-inset-bottom, 0px);
   }
 
   .mobile-nav-item {

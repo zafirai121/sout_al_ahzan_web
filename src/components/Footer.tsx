@@ -4,9 +4,14 @@
 // app, today's hijri date (the calendar the site lives by), the links, and
 // where to follow it.
 
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import Link from 'next/link';
+import { useBrowserValue } from '@/utils/browser_value';
 import './Footer.css';
+
+// Today's hijri date where the visitor is (the page is built ahead, on the server's day)
+const hijriToday = () =>
+  new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura-nu-latn', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date());
 
 const COLUMNS: { title: string; links: [string, string][] }[] = [
   {
@@ -71,10 +76,7 @@ const SOCIAL = [
 
 export default function Footer() {
   // The visitor's date, known only in the browser (the page is built ahead)
-  const [today, setToday] = useState('');
-  useEffect(() => {
-    setToday(new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura-nu-latn', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date()));
-  }, []);
+  const today = useBrowserValue(hijriToday, '');
 
   return (
     <footer className="site-footer">

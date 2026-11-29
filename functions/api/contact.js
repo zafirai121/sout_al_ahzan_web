@@ -32,6 +32,10 @@ export async function onRequestPost({ request, env }) {
     headers: { prefer: 'return=minimal' },
     body: JSON.stringify({ kind: body.kind, ...clean }),
   });
-  if (!res.ok) return json({ error: 'save failed', detail: await res.text() }, 502);
+  if (!res.ok) {
+    // The database's own words stay in the server's log, never in the answer
+    console.error('contact: save failed', res.status, await res.text().catch(() => ''));
+    return json({ error: 'save failed' }, 502);
+  }
   return json({ ok: true });
 }

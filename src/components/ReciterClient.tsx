@@ -50,13 +50,27 @@ type State =
   | { status: 'failed' }
   | { status: 'ready'; reciter: DbReciter; entries: Entry[] };
 
+const LOADING: State = { status: 'loading' };
+const MISSING: State = { status: 'missing' };
+type Keyed = { readFor: string; state: State } | null;
+/** [next] as the state read for [readFor]: what was read for another reciter (or try) is not built on */
+const forReciter = (readFor: string, next: State | ((s: State) => State)) => (r: Keyed): Keyed => {
+  const before = r?.readFor === readFor ? r.state : LOADING;
+  return { readFor, state: typeof next === 'function' ? next(before) : next };
+};
+
 export default function ReciterClient() {
   const params = useSearchParams();
   const id = params.get('id') ?? '';
   const album = params.get('album') ?? '';
 
-  const [state, setState] = useState<State>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
+  // What was read, for the reciter (and try) it was read for: another reciter
+  // is loading until its own comes; an id that is no number is no reciter
+  const readFor = `${id}\u0001${attempt}`;
+  const [result, setResult] = useState<Keyed>(null);
+  const state: State = !/^\d+$/.test(id) ? MISSING : result?.readFor === readFor ? result.state : LOADING;
+  const setState = (next: State | ((s: State) => State)) => setResult(forReciter(readFor, next));
   const [others, setOthers] = useState<DbReciter[]>([]);
   const tracksRef = useRef<HTMLElement>(null);
   // The owner's choices for the releases (their covers), and their tools for them
@@ -70,12 +84,9 @@ export default function ReciterClient() {
   }, []);
 
   useEffect(() => {
-    if (!/^\d+$/.test(id)) {
-      setState({ status: 'missing' });
-      return;
-    }
+    if (!/^\d+$/.test(id)) return;
     let live = true;
-    setState({ status: 'loading' });
+    const setState = (next: State | ((s: State) => State)) => setResult(forReciter(`${id}\u0001${attempt}`, next));
     (async () => {
       // The reciter and their tracks side by side: the id is all both need.
       // A reciter with many tracks shows with their newest at once, the rest as it comes

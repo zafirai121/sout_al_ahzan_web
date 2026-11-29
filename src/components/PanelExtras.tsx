@@ -109,13 +109,14 @@ async function load(track: Track): Promise<Extras> {
 
 /** What the panel shows under the track playing: null while it is read */
 export function useExtras(track: Track | null): Extras | null {
-  const [extras, setExtras] = useState<Extras | null>(() => (track ? known.get(track.id) ?? null : null));
+  // What was read, for the track it was read for: a track read before is
+  // known at once (below), another one shows nothing until its own is read
+  const [extras, setExtras] = useState<{ id: string; extras: Extras } | null>(null);
   useEffect(() => {
-    if (!track) return setExtras(null);
+    if (!track) return;
     let live = true;
-    const show = (e: Extras) => { known.set(track.id, e); if (live) setExtras(e); };
+    const show = (e: Extras) => { known.set(track.id, e); if (live) setExtras({ id: track.id, extras: e }); };
     const cached = known.get(track.id);
-    setExtras(cached ?? null);
     const ready = cached ? Promise.resolve(cached) : load(track).then(e => { show(e); return e; });
     ready.then(e => {
       if (e.listens != null || !e.reciter || !e.total) return;
@@ -125,7 +126,8 @@ export function useExtras(track: Track | null): Extras | null {
     // A new track is a new id; the rest of it doesn't change
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [track?.id]);
-  return extras;
+  if (!track) return null;
+  return known.get(track.id) ?? (extras?.id === track.id ? extras.extras : null);
 }
 
 /** The words: their first lines, in the colour of the cover; all of them on the track's page */

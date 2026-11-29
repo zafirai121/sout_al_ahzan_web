@@ -56,6 +56,30 @@ const read = <T,>(key: string): T[] => {
   }
 };
 
+const kept = (key: string) => {
+  try {
+    return localStorage.getItem(key) !== null;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * [owner]'s library as this browser keeps it (null: the visitor's). An
+ * account's first time here (nothing kept under its name), the visitor's:
+ * their likes, playlists and folders become the account's.
+ */
+function libraryOf(owner: string | null) {
+  const firstTime = !!owner && !kept(keyOf(owner, 'likes')) && !kept(keyOf(owner, 'playlists'));
+  const from = firstTime ? null : owner;
+  return {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    likes: read<any>(keyOf(from, 'likes')),
+    playlists: read<Playlist>(keyOf(from, 'playlists')),
+    folders: read<PlaylistFolder>(keyOf(firstTime && kept(keyOf(null, 'folders')) ? null : owner, 'folders')),
+  };
+}
+
 // The account's tables are the phone apps' too (favorites, user_playlists), where a track is "cloud_<id>"
 const cloudId = (id: string) => `cloud_${id}`;
 // A track's id, whether kept as a number (older visits) or as text
@@ -256,24 +280,24 @@ export const PlaylistProvider = ({ children }: { children: React.ReactNode }) =>
 
   // Signed in, out, or into another account: its own library is shown. An account's
   // first time in this browser, it starts as the visitor's (moving into the account,
-  // see pull), so nothing disappears meanwhile
+  // see pull), so nothing disappears meanwhile; the effects below keep it under the
+  // account's name in this browser. Shown while drawing, as soon as the account is
+  // known (React draws again at once with it); what follows it, in the effect after
+  const [libraryFor, setLibraryFor] = useState<string | null | undefined>(undefined);
+  if (owner !== undefined && owner !== libraryFor) {
+    const library = libraryOf(owner);
+    setLibraryFor(owner);
+    setLikedTracks(library.likes);
+    setPlaylists(library.playlists);
+    setFolders(library.folders);
+    setLibraryLoaded(true);
+  }
   useEffect(() => {
     if (owner === undefined) return;
-    if (owner && localStorage.getItem(keyOf(owner, 'likes')) === null && localStorage.getItem(keyOf(owner, 'playlists')) === null) {
-      for (const name of ['likes', 'playlists', 'folders'] as const) {
-        const guest = localStorage.getItem(keyOf(null, name));
-        if (guest !== null) localStorage.setItem(keyOf(owner, name), guest);
-      }
-    }
-    const likes = read<any>(keyOf(owner, 'likes'));
-    const lists = read<Playlist>(keyOf(owner, 'playlists'));
+    const { likes, playlists: lists } = libraryOf(owner);
     shown.current = owner;
     latest.current = { likes, playlists: lists };
     synced.current = owner ? { likes: likesOf(likes), playlists: playlistsOf(lists) } : null;
-    setLikedTracks(likes);
-    setPlaylists(lists);
-    setFolders(read<PlaylistFolder>(keyOf(owner, 'folders')));
-    setLibraryLoaded(true);
     if (owner) pull(owner);
   }, [owner]);
 

@@ -2,35 +2,19 @@ import React from 'react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { AudioLines, Ban, Library, Smartphone } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
 import { InfoCard, InfoCta, InfoHero, InfoPage, InfoSection } from '@/components/info/Info';
-import { formatNumber, nounAfter, RECITERS, SECTIONS, TRACKS } from '@/utils/plural';
-import { CATEGORY_LIST, CATEGORY_VALUES } from '@/utils/categories';
+import AboutStats from '@/components/info/AboutStats';
+import { librarySize } from '@/lib/library_size';
 
 export const metadata: Metadata = {
   title: 'من نحن | صوت الأحزان',
   description: 'تعرف على قصة تأسيس منصة صوت الأحزان ورؤيتنا في نشر الوعي الحسيني وتوفير أفضل تجربة استماع للقصائد واللطميات الحسينية.',
 };
 
-// The library's size, counted when the site is built. The sections are those
-// with tracks (an empty one is not offered for browsing either); one that can't
-// be asked counts, as the browsing does
-async function librarySize() {
-  try {
-    const [tracks, reciters, ...sections] = await Promise.all([
-      supabase.from('audio_library').select('id', { count: 'exact', head: true }),
-      supabase.from('reciters').select('id', { count: 'exact', head: true }).neq('name', 'مجهول'),
-      ...CATEGORY_LIST.map(c => supabase.from('audio_library').select('id').in('category', CATEGORY_VALUES[c.id] ?? [c.id]).limit(1)),
-    ]);
-    const withTracks = sections.filter(s => s.error || (s.data?.length ?? 0) > 0).length;
-    return { tracks: tracks.count ?? 0, reciters: reciters.count ?? 0, sections: withTracks };
-  } catch {
-    return { tracks: 0, reciters: 0, sections: 0 };
-  }
-}
-
+// The library's size, counted when the site is built (lib/library_size.ts),
+// and again in the visitor's browser (AboutStats)
 export default async function AboutPage() {
-  const { tracks, reciters, sections } = await librarySize();
+  const built = await librarySize();
   return (
     <InfoPage>
       <InfoHero
@@ -38,13 +22,7 @@ export default async function AboutPage() {
         lead="منصة للاستماع إلى كل ما يخص الشعائر الحسينية: القصائد واللطميات، والمواليد، والأدعية، بأصوات الرواديد والمنشدين."
       />
 
-      {tracks > 0 ? (
-        <div className="info-stats">
-          <div className="info-stat"><span className="info-stat-number">{formatNumber(tracks)}</span><span className="info-stat-label">{nounAfter(tracks, TRACKS)} في المكتبة</span></div>
-          <div className="info-stat"><span className="info-stat-number">{formatNumber(reciters)}</span><span className="info-stat-label">{nounAfter(reciters, RECITERS)} على المنصة</span></div>
-          {sections > 0 ? <div className="info-stat"><span className="info-stat-number">{formatNumber(sections)}</span><span className="info-stat-label">{nounAfter(sections, SECTIONS)}، من القصائد إلى الزيارات</span></div> : null}
-        </div>
-      ) : null}
+      <AboutStats built={built} />
 
       <InfoSection title="رسالتنا ورؤيتنا">
         <div className="info-panel info-prose">

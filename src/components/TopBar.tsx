@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import AuthModal from './AuthModal';
@@ -10,31 +10,33 @@ import NavMenu from './NavMenu';
 import SearchBox from './search/SearchBox';
 import { useAuth } from '@/context/AuthContext';
 import { House } from 'lucide-react';
+import { useBrowserValue } from '@/utils/browser_value';
+
+// The browser's offer to install the site (kept by the layout's script, window.__installPrompt),
+// and whether it already runs installed: read as the browser has them, and again when they change
+type InstallPrompt = { prompt: () => void; userChoice: Promise<{ outcome: string }> };
+const installWindow = () => window as unknown as { __installPrompt?: InstallPrompt | null };
+let installedNow = false;
+const onInstallChange = (changed: () => void) => {
+  const done = () => { installedNow = true; changed(); };
+  window.addEventListener('install-ready', changed);
+  window.addEventListener('appinstalled', done);
+  return () => {
+    window.removeEventListener('install-ready', changed);
+    window.removeEventListener('appinstalled', done);
+  };
+};
+const readPrompt = () => installWindow().__installPrompt ?? null;
+const readInstalled = () => installedNow || window.matchMedia('(display-mode: standalone)').matches;
 
 export default function TopBar() {
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [authMode, setAuthMode] = useState<'login'|'register'>('login');
   const router = useRouter();
   const { user, signOut } = useAuth();
-  // The browser's offer to install the site (kept by the layout's script), and
-  // whether it already runs installed
-  const [installPrompt, setInstallPrompt] = useState<any>(null);
-  const [installed, setInstalled] = useState(false);
+  const installPrompt = useBrowserValue(readPrompt, null, onInstallChange);
+  const installed = useBrowserValue(readInstalled, false, onInstallChange);
   const [showInstallHelp, setShowInstallHelp] = useState(false);
-
-  useEffect(() => {
-    const w = window as any;
-    const sync = () => setInstallPrompt(w.__installPrompt ?? null);
-    const done = () => setInstalled(true);
-    sync();
-    setInstalled(window.matchMedia('(display-mode: standalone)').matches);
-    window.addEventListener('install-ready', sync);
-    window.addEventListener('appinstalled', done);
-    return () => {
-      window.removeEventListener('install-ready', sync);
-      window.removeEventListener('appinstalled', done);
-    };
-  }, []);
 
   // The browser's own install window when it offers one; how to do it otherwise
   const handleInstallClick = async () => {
@@ -45,18 +47,18 @@ export default function TopBar() {
     installPrompt.prompt();
     const { outcome } = await installPrompt.userChoice;
     // An offer is good for one answer
-    (window as any).__installPrompt = null;
-    setInstallPrompt(null);
-    if (outcome === 'accepted') setInstalled(true);
+    installWindow().__installPrompt = null;
+    if (outcome === 'accepted') installedNow = true;
+    window.dispatchEvent(new Event('install-ready'));
   };
 
   return (
     <header className="top-bar">
       <div className="top-bar-right" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
         <NavMenu />
-        <Link href="/">
+        <Link href="/" aria-label="صوت الأحزان: الرئيسية">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '40px', height: '40px', cursor: 'pointer' }} title="صوت الأحزان">
-            <svg width="36" height="36" viewBox="0 0 100 100">
+            <svg width="36" height="36" viewBox="0 0 100 100" aria-hidden="true">
               <text x="50" y="80" fontSize="90" fontWeight="900" fontStyle="italic" fontFamily="Arial, Impact, sans-serif" fill="#F05B28" textAnchor="middle">S</text>
             </svg>
           </div>
@@ -64,10 +66,9 @@ export default function TopBar() {
       </div>
 
       <div className="top-bar-center" style={{ gap: '8px', display: 'flex', alignItems: 'center' }}>
-        <Link href="/">
-          <button className="icon-btn" title="الرئيسية">
-            <House size={24} />
-          </button>
+        {/* A link (not a button inside one), named for screen readers (W6) */}
+        <Link href="/" className="icon-btn" title="الرئيسية" aria-label="الرئيسية">
+          <House size={24} aria-hidden="true" />
         </Link>
         <SearchBox />
       </div>
@@ -104,7 +105,8 @@ export default function TopBar() {
           </div>
         ) : (
           <>
-            <a href="#" className="top-link-auth" style={{ color: '#b3b3b3', textDecoration: 'none', fontWeight: 'bold', fontSize: '14px', transition: 'color 0.2s' }} onClick={(e) => { e.preventDefault(); setAuthMode('register'); setShowAuthModal(true); }} onMouseEnter={(e) => e.currentTarget.style.color = '#fff'} onMouseLeave={(e) => e.currentTarget.style.color = '#b3b3b3'}>تسجيل</a>
+            {/* A button: it opens the sign-up window, it goes nowhere (W6) */}
+            <button type="button" className="top-link-auth" style={{ color: '#b3b3b3', fontWeight: 'bold', fontSize: '14px', transition: 'color 0.2s' }} onClick={() => { setAuthMode('register'); setShowAuthModal(true); }} onMouseEnter={(e) => e.currentTarget.style.color = '#fff'} onMouseLeave={(e) => e.currentTarget.style.color = '#b3b3b3'}>تسجيل</button>
             <button className="btn-login" onClick={() => { setAuthMode('login'); setShowAuthModal(true); }}>سجل الدخول</button>
           </>
         )}

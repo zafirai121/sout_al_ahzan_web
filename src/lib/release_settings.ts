@@ -54,6 +54,7 @@ export async function ownerPost<T>(path: string, change: object): Promise<{ ok: 
       body: JSON.stringify(change),
     });
     const body = await res.json().catch(() => ({}));
+    if (res.status === 401) return { error: 'انتهت الجلسة، سجّل الدخول مرة أخرى.' };
     if (res.status === 403) return { error: 'هذا التعديل لصاحب الموقع وحده.' };
     if (!res.ok) return { error: `لم يُحفظ التعديل (${res.status}).` };
     return { ok: body as T };

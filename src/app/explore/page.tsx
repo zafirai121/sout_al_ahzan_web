@@ -34,43 +34,50 @@ function tracksPage(kind: Kind, from: number) {
   return ordered.range(from, from + PAGE - 1);
 }
 
+type Page = { asked: string; status: 'ready' | 'failed'; tracks: DbAudioTrack[]; reciters: DbReciter[]; done: boolean };
+const NO_TRACKS: DbAudioTrack[] = [];
+const NO_RECITERS: DbReciter[] = [];
+
 function ExploreContent() {
   const params = useSearchParams();
   const raw = params.get('type');
   const kind: Kind = raw === 'popular' || raw === 'reciters' ? raw : 'recent';
   const { title, lead } = KINDS[kind];
 
-  const [tracks, setTracks] = useState<DbAudioTrack[]>([]);
-  const [reciters, setReciters] = useState<DbReciter[]>([]);
-  const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [more, setMore] = useState(false);
-  const [done, setDone] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // What was read, for the list and the try it was read for: another list (or
+  // a new try) is loading until its own comes, with nothing of the last one shown
+  const asked = `${kind}:${attempt}`;
+  const [page, setPage] = useState<Page | null>(null);
+  const current = page?.asked === asked ? page : null;
+  const status = current ? current.status : 'loading';
+  const tracks = current?.tracks ?? NO_TRACKS;
+  const reciters = current?.reciters ?? NO_RECITERS;
+  const done = current?.done ?? false;
 
   usePageTitle(title);
 
   useEffect(() => {
     let live = true;
-    setStatus('loading');
-    setTracks([]);
-    setReciters([]);
-    setDone(false);
-    const request = kind === 'reciters'
+    const request: PromiseLike<Omit<Page, 'asked' | 'status'>> = kind === 'reciters'
       ? supabase.from('reciters').select('id,name,image_url').neq('name', NOT_A_RECITER).order('name')
-        .then(({ data, error }) => { if (error) throw error; if (live) setReciters((data ?? []) as DbReciter[]); })
+        .then(({ data, error }) => {
+          if (error) throw error;
+          return { tracks: NO_TRACKS, reciters: (data ?? []) as DbReciter[], done: true };
+        })
       : tracksPage(kind, 0)
         .then(({ data, error }) => {
           if (error) throw error;
-          if (!live) return;
-          setTracks((data ?? []) as DbAudioTrack[]);
-          setDone((data ?? []).length < PAGE);
+          const rows = (data ?? []) as DbAudioTrack[];
+          return { tracks: rows, reciters: NO_RECITERS, done: rows.length < PAGE };
         });
-    request.then(() => live && setStatus('ready'), (e: unknown) => {
+    request.then(read => { if (live) setPage({ asked, status: 'ready', ...read }); }, (e: unknown) => {
       console.error('Explore failed:', e);
-      if (live) setStatus('failed');
+      if (live) setPage({ asked, status: 'failed', tracks: NO_TRACKS, reciters: NO_RECITERS, done: false });
     });
     return () => { live = false; };
-  }, [kind, attempt]);
+  }, [kind, attempt, asked]);
 
   // Play goes on through the cards that can be played, in their order
   const queue = useMemo(() => tracks.map(getTrackData).filter(t => t.audioUrl), [tracks]);
@@ -81,8 +88,9 @@ function ExploreContent() {
     const { data } = await tracksPage(kind, tracks.length);
     setMore(false);
     if (!data) return;
-    setTracks(t => [...t, ...(data as DbAudioTrack[])]);
-    if (data.length < PAGE) setDone(true);
+    const rows = data as DbAudioTrack[];
+    // Onto the list they were read for (not one opened meanwhile)
+    setPage(p => (p && p.asked === asked ? { ...p, tracks: [...p.tracks, ...rows], done: p.done || rows.length < PAGE } : p));
   };
 
   return (

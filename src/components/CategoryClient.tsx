@@ -47,7 +47,9 @@ export default function CategoryClient({ params }: { params: Promise<{ id: strin
   const [items, setItems] = useState<any[]>([]);
   const [total, setTotal] = useState(0);
   const [top, setTop] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Loading until this category's own lists are read (another one opened is loading again)
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  const loading = loadedFor !== id;
   const [more, setMore] = useState(false);
   const { playQueue, addToQueue, currentTrack, isPlaying, togglePlayPause } = usePlayer();
 
@@ -57,7 +59,6 @@ export default function CategoryClient({ params }: { params: Promise<{ id: strin
 
   useEffect(() => {
     let live = true;
-    setLoading(true);
     Promise.all([
       page(0),
       // Their most listened, for the row under the list
@@ -70,7 +71,7 @@ export default function CategoryClient({ params }: { params: Promise<{ id: strin
       setTotal(list.count ?? 0);
       setTop(best.data ?? []);
     }).catch(error => console.error("Error fetching category:", error))
-      .finally(() => live && setLoading(false));
+      .finally(() => live && setLoadedFor(id));
     return () => { live = false; };
     // The category's spellings come from its id
     // eslint-disable-next-line react-hooks/exhaustive-deps

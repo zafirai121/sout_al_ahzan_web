@@ -4,6 +4,7 @@ import "./globals.css";
 import React from "react";
 import ClientLayout from "@/components/ClientLayout";
 import { COVER_FALLBACK_SCRIPT } from "@/utils/image";
+import { AUTH_RETURN } from "@/lib/auth_return";
 
 // The Android app's faces, self-hosted by next/font (no request to Google from
 // visitors), used where the app uses them: Rubik for everything, titles too;
@@ -54,12 +55,11 @@ export const metadata: Metadata = {
     title: "صوت الأحزان",
   },
 };
+// Zooming is the visitor's to use (WCAG 1.4.4): no maximum scale, no lock (W7)
 export const viewport = {
   themeColor: "#121212",
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
 };
 
 export default function RootLayout({
@@ -74,10 +74,13 @@ export default function RootLayout({
           dangerouslySetInnerHTML={{
             __html: `
               var isBot = /bot|crawl|spider|slurp|Google-InspectionTool|Lighthouse/i.test(navigator.userAgent);
+              // Back from Google, Facebook or an e-mail link: the session is in this
+              // address's #part, read by this page (lib/auth_return.ts); sent on, it would be lost
+              var authReturn = /${AUTH_RETURN.source}/.test(location.hash);
               // Phones go to the web app, those who came from a search result too: to the
               // same track, reciter or search they chose, so what they find is what the
               // search engine showed them (search engines themselves still read this page)
-              if (!isBot && (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth <= 768)) {
+              if (!isBot && !authReturn && (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth <= 768)) {
                 // Carry shared links over: the app opens that track / reciter / search
                 var app = 'https://zafirai121.github.io/sawt-alahzan-app/';
                 var q = new URLSearchParams(location.search), id = q.get('id'), p = location.pathname;

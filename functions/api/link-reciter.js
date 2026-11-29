@@ -43,6 +43,8 @@ export async function onRequestPost({ request, env }) {
   try {
     return json({ reciters: await linkTracks(env, await res.json()) });
   } catch (e) {
-    return json({ error: 'database update failed', detail: String(e?.message ?? e) }, 502);
+    // The database's own words stay in the server's log, never in the answer
+    console.error('link-reciter: failed', String(e?.message ?? e));
+    return json({ error: 'database update failed' }, 502);
   }
 }

@@ -49,3 +49,18 @@ test('theWholeRoad', async () => {
   assert.deepEqual([ok.status, ok.access_token], [200, 'a']);
   assert.equal(kept.size, 0);
 });
+
+test('aFailureSaysNothingOfSupabasesOwnCode', async () => {
+  const original = globalThis.fetch;
+  const logged = console.error;
+  globalThis.fetch = async () => new Response(JSON.stringify({ error_code: 'user_banned', msg: 'internal words' }), { status: 400 });
+  console.error = () => {};
+  try {
+    const res = await onRequestPost({ env, request: new Request('https://x/api/login', { method: 'POST', body: JSON.stringify({ email: 'other@example.com', password: 'x' }) }) });
+    assert.equal(res.status, 502);
+    assert.deepEqual(await res.json(), { error: 'sign-in failed' });
+  } finally {
+    globalThis.fetch = original;
+    console.error = logged;
+  }
+});

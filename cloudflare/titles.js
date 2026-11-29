@@ -2,6 +2,7 @@
 // src/uploads.js and the phone app's TrackGuess): readable, without file-name
 // junk, without the name of its reciter, who is shown beside it anyway.
 // "يا حسين - الرادود باسم الكربلائي" → "يا حسين".
+import { withoutTechnicalNumbering } from './title-numbering.js';
 
 const normalize = (s) => String(s || '').toLowerCase()
   .replace(/[ً-ْـ]/g, '')
@@ -92,9 +93,13 @@ function withoutReciter(title, ...names) {
   return t;
 }
 
-/** A track's title as shown: readable, without junk, without its reciter's name. */
+/**
+ * A track's title as shown: readable, without junk, without its technical
+ * numbering (as the site's pages show it, cloudflare/title-numbering.js), and
+ * without its reciter's name.
+ */
 export function shownTitle(title, ...names) {
   const clean = cleanText(title);
-  const t = cleanTitle(clean);
+  const t = withoutTechnicalNumbering(cleanTitle(clean));
   return withoutReciter(/\p{L}/u.test(t) ? t : clean, ...names);
 }

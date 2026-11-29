@@ -91,5 +91,7 @@ export async function onRequestPost({ request, env }) {
   if (code === 'email_not_confirmed') return json({ error: 'unconfirmed' }, 403);
   if (code.includes('captcha')) return json({ error: 'captcha' }, 428);
   if (res.status === 429) return json({ error: 'wait', seconds: 60 }, 429);
-  return json({ error: 'sign-in failed', code }, 502);
+  // Supabase's own code stays in the server's log, never in the answer
+  console.error('login: sign-in failed', res.status, code);
+  return json({ error: 'sign-in failed' }, 502);
 }

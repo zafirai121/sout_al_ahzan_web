@@ -26,3 +26,13 @@ export function shouldRetry(code: number | null | undefined, started: boolean): 
   if (code === 2) return true; // MEDIA_ERR_NETWORK
   return started; // MEDIA_ERR_DECODE, MEDIA_ERR_SRC_NOT_SUPPORTED, or none given
 }
+
+/**
+ * Whether an error of the audio element says the track can't be played at
+ * all: it never started, and the browser couldn't read the file (missing,
+ * gone, or not audio). The player then goes on to the next one, or stops.
+ * Not a network failure (asked for again, above) and not one the page aborted.
+ */
+export function cannotPlay(code: number | null | undefined, started: boolean): boolean {
+  return !started && (code === 3 || code === 4); // MEDIA_ERR_DECODE, MEDIA_ERR_SRC_NOT_SUPPORTED
+}

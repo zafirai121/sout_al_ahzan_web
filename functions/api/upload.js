@@ -6,14 +6,9 @@
 // keys ever ship to the browser or the app. The caller must send its Supabase
 // session token (website and app alike); it is verified before anything is written.
 import { json, getCaller } from '../../cloudflare/server-api.js';
-import { overDailyLimit } from '../../cloudflare/upload-limits.js';
+import { FILE_RULES as LIMITS, overDailyLimit } from '../../cloudflare/upload-limits.js';
 
 const PUBLIC_BASE = 'https://soutalahzan.com';
-
-const LIMITS = {
-  audio: { maxBytes: 100 * 1024 * 1024, types: /^audio\//, exts: ['mp3', 'm4a', 'aac', 'wav', 'ogg', 'opus', 'flac'] },
-  image: { maxBytes: 10 * 1024 * 1024, types: /^image\/(jpeg|png|webp|gif)$/, exts: ['jpg', 'jpeg', 'png', 'webp', 'gif'] },
-};
 
 export async function onRequestPost({ request, env }) {
   if (!env.R2) return json({ error: 'R2 binding is not configured' }, 500);

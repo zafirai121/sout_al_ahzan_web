@@ -97,20 +97,28 @@ type State =
   | { status: 'failed' }
   | { status: 'ready'; reciters: DbReciter[]; tracks: Track[] };
 
+const LOADING: State = { status: 'loading' };
+
 function Station({ ids }: { ids: string[] }) {
   const { playQueue, addToQueue, currentTrack, isPlaying, togglePlayPause } = usePlayer();
   const { saveList } = usePlaylists();
-  const [state, setState] = useState<State>({ status: 'loading' });
   const [round, setRound] = useState(0);
   const [others, setOthers] = useState<DbReciter[]>([]);
-  const [saved, setSaved] = useState(false);
   const [note, setNote] = useState('');
   const key = ids.join(',');
+  // What was read, for the station and round it was read for. A station shown
+  // stays while the next round (or station) is read; anything else is loading
+  const asked = `${key}:${round}`;
+  const [result, setResult] = useState<{ asked: string; state: State } | null>(null);
+  const state: State = result && (result.asked === asked || result.state.status === 'ready') ? result.state : LOADING;
+  // Saved as a playlist: this round of this station, not the next
+  const [savedFor, setSavedFor] = useState<string | null>(null);
+  const saved = savedFor === asked;
+  const setSaved = (yes: boolean) => setSavedFor(yes ? asked : null);
 
   useEffect(() => {
     let live = true;
-    setState(s => (s.status === 'ready' ? s : { status: 'loading' }));
-    setSaved(false);
+    const setState = (next: State) => setResult({ asked, state: next });
     Promise.all([
       supabase.from('reciters').select('id,name,image_url').in('id', ids),
       pick(ids),
@@ -125,9 +133,9 @@ function Station({ ids }: { ids: string[] }) {
       if (live) setState({ status: 'failed' });
     });
     return () => { live = false; };
-    // The ids are in the key
+    // The ids are in the key, and the key and round in asked
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, round]);
+  }, [asked]);
 
   // Other stations: eight other reciters, different each visit
   useEffect(() => {

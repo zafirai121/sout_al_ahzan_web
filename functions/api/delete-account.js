@@ -19,6 +19,10 @@ export async function onRequestPost({ request, env }) {
       authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
     },
   });
-  if (!res.ok) return json({ error: 'account delete failed', detail: await res.text() }, 502);
+  if (!res.ok) {
+    // The service's own words stay in the server's log, never in the answer
+    console.error('delete-account: failed', res.status, await res.text().catch(() => ''));
+    return json({ error: 'account delete failed' }, 502);
+  }
   return json({ deleted: caller.uid });
 }

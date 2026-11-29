@@ -31,7 +31,7 @@ export default function DropdownMenu({ buttonContent, items, style, menuStyle, l
   // the button, starting at its left edge; above it when there's no room below,
   // and moved in when it would leave the window.
   useLayoutEffect(() => {
-    if (!isOpen) return setPlace(null);
+    if (!isOpen) return; // closed: its place is forgotten (shown below)
     const button = menuRef.current?.getBoundingClientRect();
     const list = listRef.current;
     if (!button || !list) return;

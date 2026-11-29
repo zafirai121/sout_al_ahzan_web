@@ -2,6 +2,15 @@
 // needs no confirmed e-mail, so without a limit anyone could fill the bucket
 // from made-up accounts. The site's owner (the admin role) has none.
 
+/**
+ * What /api/upload takes, of each kind: the largest file, the types and the
+ * extensions (the upload page tells and checks the same, src/lib/upload_errors.ts).
+ */
+export const FILE_RULES = {
+  audio: { maxBytes: 100 * 1024 * 1024, types: /^audio\//, exts: ['mp3', 'm4a', 'aac', 'wav', 'ogg', 'opus', 'flac'] },
+  image: { maxBytes: 10 * 1024 * 1024, types: /^image\/(jpeg|png|webp|gif)$/, exts: ['jpg', 'jpeg', 'png', 'webp', 'gif'] },
+};
+
 /** Files of each kind an account may upload in 24 hours. */
 export const PER_DAY = { audio: 30, image: 60 };
 const DAY = 24 * 60 * 60 * 1000;

@@ -71,8 +71,12 @@ async function allReciters(env, db) {
 /** The oldest of [reciters] with [key] (the page kept when one has two). */
 const pageOf = (reciters, key) => reciters.find((r) => r.name !== NOT_A_RECITER && (reciterKey(r.name) || r.name) === key);
 
-/** The reciters row named [name], however written ({ id, name, created }), made when there is none; null for no reciter. */
-export async function reciterPage(env, name, db = serviceDb) {
+/**
+ * The reciters row named [name], however written ({ id, name, created }), made
+ * when there is none; null for no reciter. With { create: false } it is only
+ * looked for: null when the library has no page for that name yet.
+ */
+export async function reciterPage(env, name, db = serviceDb, { create = true } = {}) {
   const clean = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ') : '';
   if (!clean || clean === NOT_A_RECITER || clean.length > 200) return null;
   const key = reciterKey(clean) || clean;
@@ -80,6 +84,7 @@ export async function reciterPage(env, name, db = serviceDb) {
   const merged = (await readAliases(env))[key];
   const known = (merged && reciters.find((r) => Number(r.id) === Number(merged))) || pageOf(reciters, key);
   if (known) return { id: known.id, name: known.name, created: false };
+  if (!create) return null;
 
   const made = await db(env, 'reciters', { method: 'POST', body: JSON.stringify({ name: clean }) });
   const [mine] = made.ok ? await made.json() : [];

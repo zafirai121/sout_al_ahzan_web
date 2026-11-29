@@ -118,10 +118,11 @@ const known = new Map<string, Palette | null>();
  * can't be: a picture from a site that doesn't allow reading it).
  */
 export function usePalette(url: string | null | undefined): Palette | null {
+  // The last palette read: shown while the next picture's is worked out (a
+  // picture read before is known at once, below; no picture, none)
   const [palette, setPalette] = useState<Palette | null>(() => (url ? known.get(url) ?? null : null));
   useEffect(() => {
-    if (!url) return setPalette(null);
-    if (known.has(url)) return setPalette(known.get(url) ?? null);
+    if (!url || known.has(url)) return;
     let live = true;
     const done = (found: Palette | null) => {
       known.set(url, found);
@@ -157,7 +158,8 @@ export function usePalette(url: string | null | undefined): Palette | null {
     attempt(0);
     return () => { live = false; };
   }, [url]);
-  return palette;
+  if (!url) return null;
+  return known.has(url) ? known.get(url) ?? null : palette;
 }
 
 /** The palette as the CSS custom properties the headers read (--hero-main, --hero-accent) */

@@ -1,8 +1,9 @@
 "use client";
 
-import React, { createContext, useContext, useState, ReactNode, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useState, ReactNode, useEffect, useRef, useSyncExternalStore } from 'react';
 import { supabase } from '@/lib/supabase';
-import { MAX_ATTEMPTS, retryDelay, shouldRetry, STALL_MS } from '@/lib/audio_recovery';
+import { cannotPlay, MAX_ATTEMPTS, retryDelay, shouldRetry, STALL_MS } from '@/lib/audio_recovery';
+import { nextIndex, previousIndex, skipAfterFailure } from '@/lib/player_rules';
 
 // Same counter the Flutter app bumps (Supabase RPC increment_listens)
 const recordListen = (trackId: string) => {
@@ -25,6 +26,76 @@ export interface Track {
 // The database gives ids as numbers, the pages as text: one form, so the same
 // track is never two (twice in the recent list, or "not playing" while it plays)
 const asTrack = (t: Track): Track => ({ ...t, id: String(t.id) });
+
+/** A track that could not be played (missing, or not audio): passed over for the next, or the player stopped at it. */
+export interface PlayFailure {
+  title: string;
+  skipped: boolean;
+}
+
+// An autoplay refusal (no tap behind it): the controls go back to "play"
+const refusedToPlay = (e: unknown) => (e as { name?: string } | null)?.name === 'NotAllowedError';
+
+// The tracks heard lately, kept in this browser (localStorage): read as it
+// keeps them, the same list while it hasn't changed, and drawn again when it
+// does (here, or in another tab of the site)
+const RECENT_KEY = 'sout_recent_tracks';
+const noRecent = (): Track[] => NO_RECENT;
+const NO_RECENT: Track[] = [];
+let recent: { raw: string | null; tracks: Track[] } | null = null;
+let recentHereOnly = false; // the browser keeps nothing (a private window): this visit's list
+const recentListeners = new Set<() => void>();
+const subscribeRecent = (changed: () => void) => {
+  recentListeners.add(changed);
+  const fromAnotherTab = (e: StorageEvent) => { if (e.key === RECENT_KEY) changed(); };
+  window.addEventListener('storage', fromAnotherTab);
+  return () => {
+    recentListeners.delete(changed);
+    window.removeEventListener('storage', fromAnotherTab);
+  };
+};
+const inBrowser = () => true;
+const notInBrowser = () => false;
+function readRecent(): Track[] {
+  if (recentHereOnly && recent) return recent.tracks;
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(RECENT_KEY);
+  } catch {
+    // nothing kept
+  }
+  if (recent && recent.raw === raw) return recent.tracks;
+  // Older visits kept some ids as numbers, and some tracks without their
+  // sound (they can't be played again): one of each, the ones that play
+  let tracks = NO_RECENT;
+  try {
+    if (raw) {
+      const seen = new Set<string>();
+      tracks = (JSON.parse(raw) as Track[]).map(asTrack).filter(t => {
+        if (!t.audioUrl || seen.has(t.id)) return false;
+        seen.add(t.id);
+        return true;
+      });
+    }
+  } catch {
+    tracks = NO_RECENT;
+  }
+  recent = { raw, tracks };
+  return tracks;
+}
+/** The recent list from now on ([tracks]; null forgets it) */
+function writeRecent(tracks: Track[] | null) {
+  const raw = tracks && tracks.length ? JSON.stringify(tracks) : null;
+  try {
+    if (raw) localStorage.setItem(RECENT_KEY, raw);
+    else localStorage.removeItem(RECENT_KEY);
+    recentHereOnly = false;
+  } catch {
+    recentHereOnly = true;
+  }
+  recent = { raw, tracks: tracks ?? NO_RECENT };
+  recentListeners.forEach(changed => changed());
+}
 
 interface PlayerContextType {
   currentTrack: Track | null;
@@ -57,6 +128,8 @@ interface PlayerContextType {
   contextView: 'now-playing' | 'queue' | null;
   toggleNowPlaying: () => void;
   toggleQueue: () => void;
+  /** The last track that could not be played, for a few seconds after */
+  failure: PlayFailure | null;
 }
 
 const PlayerContext = createContext<PlayerContextType | undefined>(undefined);
@@ -65,8 +138,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [currentTrack, setCurrentTrack] = useState<Track | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [queue, setQueue] = useState<Track[]>([]);
-  const [recentTracks, setRecentTracks] = useState<Track[]>([]);
-  const [recentLoaded, setRecentLoaded] = useState(false);
   const [currentIndex, setCurrentIndex] = useState(-1);
   const [isShuffle, setIsShuffle] = useState(false);
   const [isRepeat, setIsRepeat] = useState(false);
@@ -79,41 +150,24 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
 
-  // Load recent tracks from local storage on mount
-  useEffect(() => {
-    try {
-      const stored = localStorage.getItem('sout_recent_tracks');
-      // Older visits kept some ids as numbers, and some tracks without their
-      // sound (they can't be played again): one of each, the ones that play
-      if (stored) {
-        const seen = new Set<string>();
-        setRecentTracks((JSON.parse(stored) as Track[]).map(asTrack).filter(t => {
-          if (!t.audioUrl || seen.has(t.id)) return false;
-          seen.add(t.id);
-          return true;
-        }));
-      }
-    } catch (e) {}
-    setRecentLoaded(true);
-  }, []);
+  // A track that could not be played: said for a few seconds; and how many in a row
+  const [failure, setFailure] = useState<PlayFailure | null>(null);
+  const failureTimer = useRef(0);
+  const failedInRow = useRef(0);
+  // The queue as last drawn, for what the element's events decide (next, or stop)
+  const queueInfo = useRef({ length: 0, at: -1, repeat: false });
+
+  // The recent tracks, as this browser keeps them (none on the page built
+  // ahead, and while it hydrates; then this browser's, at once)
+  const recentTracks = useSyncExternalStore(subscribeRecent, readRecent, noRecent);
+  const recentLoaded = useSyncExternalStore(subscribeRecent, inBrowser, notInBrowser);
 
   const addToRecent = (track: Track) => {
-    setRecentTracks(prev => {
-      const filtered = prev.filter(t => String(t.id) !== track.id);
-      const newRecent = [track, ...filtered].slice(0, 30); // Keep last 30
-      try {
-        localStorage.setItem('sout_recent_tracks', JSON.stringify(newRecent));
-      } catch (e) {}
-      return newRecent;
-    });
+    const filtered = readRecent().filter(t => String(t.id) !== track.id);
+    writeRecent([track, ...filtered].slice(0, 30)); // Keep last 30
   };
 
-  const clearRecent = () => {
-    setRecentTracks([]);
-    try {
-      localStorage.removeItem('sout_recent_tracks');
-    } catch (e) {}
-  };
+  const clearRecent = () => writeRecent(null);
 
   // Store the latest playNext function
   const playNextRef = useRef<(() => void) | null>(null);
@@ -191,11 +245,25 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (playNextRef.current) playNextRef.current();
     });
 
+    // Paused or played by something other than the site's own controls (a
+    // call, headphones taken out, another app's sound, the system resuming):
+    // the controls, and the system's "now playing", follow what the element
+    // does. The site's own pause sets isPlaying first; a track being read
+    // (readyState 0), an ended one and a dropped connection are left to their own handling
+    audio.addEventListener('pause', () => {
+      if (!isPlayingRef.current || audio.ended || audio.readyState === 0 || r.broken || audio.error) return;
+      setIsPlaying(false);
+    });
+    audio.addEventListener('play', () => {
+      if (!isPlayingRef.current && currentTrackRef.current) setIsPlaying(true);
+    });
+
     audio.addEventListener('playing', () => {
       // Playing again: the connection is fine
       r.started = true;
       r.broken = false;
       r.attempts = 0;
+      failedInRow.current = 0;
       clearRecoveryTimers();
       const track = currentTrackRef.current;
       if (!track || countedTrackIdRef.current === track.id) return;
@@ -231,8 +299,24 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
     // The connection failed (Chrome says so once its own tries are over)
     audio.addEventListener('error', () => {
-      if (!audio.getAttribute('src') || !currentTrackRef.current) return;
-      if (shouldRetry(audio.error?.code, r.started)) recover();
+      const track = currentTrackRef.current;
+      if (!audio.getAttribute('src') || !track) return;
+      if (shouldRetry(audio.error?.code, r.started)) {
+        recover();
+        return;
+      }
+      // A file that can't be played at all (missing, gone, not audio): the next
+      // one plays, as long as there is one and the failures don't run on; else
+      // the player stops at it, with the play button back
+      if (!cannotPlay(audio.error?.code, r.started)) return;
+      failedInRow.current += 1;
+      const q = queueInfo.current;
+      const skipped = isPlayingRef.current && skipAfterFailure(failedInRow.current, q.length, q.at, q.repeat);
+      window.clearTimeout(failureTimer.current);
+      setFailure({ title: track.title, skipped });
+      failureTimer.current = window.setTimeout(() => setFailure(null), 6000);
+      if (skipped) playNextRef.current?.();
+      else setIsPlaying(false);
     });
 
     // Waiting for data that doesn't come, without an error: some browsers wait
@@ -269,6 +353,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     return () => {
       window.removeEventListener('online', onOnline);
       clearRecoveryTimers();
+      window.clearTimeout(failureTimer.current);
       r.reload = null;
       audio.pause();
       audio.src = '';
@@ -288,7 +373,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     audio.src = currentTrack.audioUrl;
     audio.load();
     if (isPlaying) {
-      audio.play().catch(e => console.log('Audio play error:', e));
+      audio.play().catch(e => {
+        if (refusedToPlay(e)) setIsPlaying(false);
+        else console.log('Audio play error:', e);
+      });
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentTrack]);
@@ -306,7 +394,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         r.attempts = 0;
         r.reload?.();
       } else {
-        audio.play().catch(e => console.log('Audio play error:', e));
+        audio.play().catch(e => {
+          if (refusedToPlay(e)) setIsPlaying(false);
+          else console.log('Audio play error:', e);
+        });
       }
     } else {
       window.clearTimeout(r.retryTimer);
@@ -315,18 +406,23 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
   }, [isPlaying, currentTrack]);
 
-  // Volume/mute control
+  // Volume/mute control. Muting sets the element's own "muted": iPhones and
+  // iPads let no page set the volume, but they do let it mute
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
-    audio.volume = isMuted ? 0 : volume;
+    audio.muted = isMuted;
+    audio.volume = volume;
   }, [volume, isMuted]);
 
   // When shuffle toggles or the queue changes, shuffle once: the current track
   // first, the rest in a random order that then stays (re-shuffling on every
   // track change made "next" a different track each time it was looked at)
   const currentIndexRef = useRef(currentIndex);
-  currentIndexRef.current = currentIndex;
+  // Kept after each draw (before the shuffle below reads it), never during one
+  useEffect(() => {
+    currentIndexRef.current = currentIndex;
+  });
   useEffect(() => {
     if (isShuffle && queue.length > 0) {
       const at = currentIndexRef.current;
@@ -343,6 +439,41 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const activeQueue = isShuffle && shuffledQueue.length > 0 ? shuffledQueue : queue;
   const activeIndex = activeQueue.findIndex(t => t.id === currentTrack?.id);
+  useEffect(() => {
+    queueInfo.current = { length: activeQueue.length, at: activeIndex, repeat: isRepeat };
+  });
+
+  const seekTo = (time: number) => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    const r = recovery.current;
+    r.position = time;
+    // Its connection dropped: the file is read again from there (now if it is
+    // meant to play, else when play is pressed)
+    if (r.broken || (audio.error && r.started)) {
+      r.broken = true;
+      if (isPlaying) {
+        r.attempts = 0;
+        r.reload?.();
+      }
+      return;
+    }
+    audio.currentTime = time;
+  };
+
+  // The same track again from its start: a queue of one repeated, or "previous"
+  // on the first track. Setting it as the current track again would change
+  // nothing (it is the same), so the element itself goes back to 0 and plays
+  const restart = (countAgain: boolean) => {
+    const audio = audioRef.current;
+    if (!audio || !currentTrack) return;
+    if (countAgain) countedTrackIdRef.current = null;
+    seekTo(0);
+    if (isPlayingRef.current && audio.paused && !recovery.current.broken) {
+      audio.play().catch(e => { if (refusedToPlay(e)) setIsPlaying(false); });
+    }
+    setIsPlaying(true);
+  };
 
   const playTrack = (given: Track) => {
     const track = asTrack(given);
@@ -370,16 +501,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const playNext = () => {
     if (activeQueue.length === 0) return;
-    let nextIndex = activeIndex + 1;
-    if (nextIndex >= activeQueue.length) {
-      if (isRepeat) {
-        nextIndex = 0;
-      } else {
-        setIsPlaying(false);
-        return;
-      }
+    const at = nextIndex(activeQueue.length, activeIndex, isRepeat);
+    if (at === null) {
+      setIsPlaying(false);
+      return;
     }
-    const nextTrack = activeQueue[nextIndex];
+    const nextTrack = activeQueue[at];
+    // A queue of one, repeated: it plays again (a new listen, as each round of a longer queue)
+    if (nextTrack.id === currentTrack?.id) {
+      restart(true);
+      return;
+    }
     setCurrentTrack(nextTrack);
     setCurrentIndex(queue.findIndex(t => t.id === nextTrack.id));
     setIsPlaying(true);
@@ -391,15 +523,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const playPrevious = () => {
     if (activeQueue.length === 0) return;
-    let prevIndex = activeIndex - 1;
-    if (prevIndex < 0) {
-      if (isRepeat) {
-        prevIndex = activeQueue.length - 1;
-      } else {
-        prevIndex = 0;
-      }
+    const at = previousIndex(activeQueue.length, activeIndex, isRepeat);
+    if (at === null) return;
+    const prevTrack = activeQueue[at];
+    // The first track: it starts over (it did nothing before)
+    if (prevTrack.id === currentTrack?.id) {
+      restart(false);
+      return;
     }
-    const prevTrack = activeQueue[prevIndex];
     setCurrentTrack(prevTrack);
     setCurrentIndex(queue.findIndex(t => t.id === prevTrack.id));
     setIsPlaying(true);
@@ -411,24 +542,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const setPlaying = (playing: boolean) => setIsPlaying(playing);
-
-  const seekTo = (time: number) => {
+  // From the system's controls too (a headset, the lock screen): "play" plays
+  // even when the state already says it does (the element paused on its own)
+  const setPlaying = (playing: boolean) => {
     const audio = audioRef.current;
-    if (!audio) return;
-    const r = recovery.current;
-    r.position = time;
-    // Its connection dropped: the file is read again from there (now if it is
-    // meant to play, else when play is pressed)
-    if (r.broken || (audio.error && r.started)) {
-      r.broken = true;
-      if (isPlaying) {
-        r.attempts = 0;
-        r.reload?.();
-      }
-      return;
+    if (playing && isPlayingRef.current && audio?.paused && currentTrackRef.current && !recovery.current.broken) {
+      audio.play().catch(e => { if (refusedToPlay(e)) setIsPlaying(false); });
     }
-    audio.currentTime = time;
+    setIsPlaying(playing);
   };
 
   const toggleShuffle = () => setIsShuffle(!isShuffle);
@@ -467,6 +588,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         contextView,
         toggleNowPlaying,
         toggleQueue,
+        failure,
       }}
     >
       {children}

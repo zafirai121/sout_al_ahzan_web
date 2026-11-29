@@ -417,7 +417,13 @@ function TrackStack({ seed, tracks }: MoreCard) {
   const { queue, currentTrack } = usePlayer();
   const [at, setAt] = useState(0);
   const playingAt = isPlayingList(queue, tracks) ? tracks.findIndex(t => t.id == currentTrack?.id) : -1;
-  useEffect(() => { if (playingAt >= 0) setAt(playingAt); }, [playingAt]);
+  // A track of its list starting to play: the card turns to it (worked out
+  // while drawing, when the track playing changes)
+  const [followed, setFollowed] = useState(-1);
+  if (playingAt !== followed) {
+    setFollowed(playingAt);
+    if (playingAt >= 0) setAt(playingAt);
+  }
   // The pictures on either side, asked for before the arrow is pressed
   const warm = (i: number) => [i - 1, i + 1].forEach(k => {
     const src = thumb(tracks[k]?.imageUrl, 640);
