@@ -15,6 +15,7 @@ import { usePlayer } from '@/context/PlayerContext';
 import { usePlaylists } from '@/context/PlaylistContext';
 import { downloadSaid, downloadTrack } from '@/utils/download';
 import { thumb } from '@/utils/image';
+import { paletteStyle, usePalette } from '@/utils/palette';
 import { hasNext as leadsOn, positionState, stoppedAfterFailures } from '@/lib/player_rules';
 import { countOf, MINUTES, SECONDS } from '@/utils/plural';
 import './player.css';
@@ -101,6 +102,7 @@ export default function PlayerBar() {
   } = player;
   const { toggleLike, isLiked } = usePlaylists();
   const volumeAdjustable = useSyncExternalStore(noChange, canSetVolume, () => true);
+  const playerPalette = usePalette(currentTrack?.imageUrl);
 
   const [time, setTime] = useState(0);
   // A drag of the position, for the track it was made on (another track
@@ -234,7 +236,7 @@ export default function PlayerBar() {
   const stoppedAfterRow = failure && !failure.skipped && failure.inRow > 1 ? stoppedAfterFailures(failure.inRow) : '';
 
   return (
-    <footer className="player" aria-label="المشغّل">
+    <footer className="player player--tinted" aria-label="المشغّل" style={paletteStyle(playerPalette)}>
       <div className="player-now">
         <Link href={`/track?id=${currentTrack.id}`} prefetch={false} className="player-cover" tabIndex={-1} aria-hidden="true">
           <img src={thumb(currentTrack.imageUrl || '/cover-placeholder.svg', 112)} alt="" width={56} height={56} />

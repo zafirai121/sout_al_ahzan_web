@@ -3,16 +3,17 @@
 // The homepage's lower sections. Each asks the database for its tracks only
 // when the visitor scrolls near it, so the top of the page comes first.
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Check, ChevronLeft, ChevronRight, Ellipsis, Link2, ListEnd, Music2, Pause, Play, Plus, Radio, SquarePlus, UserRound } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Ellipsis, Folder, FolderPlus, Link2, ListEnd, Music2, Pause, Play, Plus, Radio, Search, SquarePlus, UserRound, Volume2, VolumeX, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { usePlayer } from '@/context/PlayerContext';
 import { usePlaylists } from '@/context/PlaylistContext';
 import DropdownMenu, { DropdownMenuItem } from '@/components/DropdownMenu';
 import AddToPlaylistModal from '@/components/AddToPlaylistModal';
 import { CATEGORY_VALUES } from '@/utils/categories';
+import { matchesArabic, normalizeArabic } from '@/utils/arabic_search';
 import { getTrackData } from '@/utils/data_mapper';
 import { thumb } from '@/utils/image';
 import { countOf, TRACKS } from '@/utils/plural';
@@ -119,7 +120,7 @@ const spotlightHead = (
 );
 
 /** A different reciter each day, the same for everyone that day. */
-export function ReciterOfTheDay() {
+export function ReciterOfTheDay({ onCoverReady }: { onCoverReady?: (url: string) => void } = {}) {
   const { playQueue, currentTrack, isPlaying, togglePlayPause } = usePlayer();
   return (
     <Lazy<Spotlight>
@@ -147,7 +148,9 @@ export function ReciterOfTheDay() {
       const { data: rows } = await supabase.from('audio_library').select(COLUMNS)
         .eq('reciter_id', reciter.id).order('listen_count', byListens).order('id', { ascending: false }).limit(20);
       const tracks = (rows ?? []).map(getTrackData).filter(t => t.audioUrl);
-      return tracks.length >= 5 ? { reciter, tracks, total: counts[at] } : null;
+      if (tracks.length < 5) return null;
+      if (reciter.image_url) onCoverReady?.(reciter.image_url);
+      return { reciter, tracks, total: counts[at] };
     }}>
       {({ reciter, tracks, total }) => {
         const playingHere = isPlaying && tracks.some(t => t.id == currentTrack?.id);
@@ -247,12 +250,152 @@ const GRAINS = Array.from({ length: 14 }, (_, i) => {
   } as React.CSSProperties;
 });
 
+function FolderSubmenu({
+  folders,
+  currentFolderId,
+  onSelectFolder,
+  onCreateFolder,
+  onDone,
+}: {
+  folders: { id: string; name: string }[];
+  currentFolderId?: string;
+  onSelectFolder: (folderId: string) => void;
+  onCreateFolder: (name: string) => void;
+  onDone: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState('');
+  const createInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (creating) createInputRef.current?.focus();
+  }, [creating]);
+
+  const normalizedQuery = normalizeArabic(query);
+  const visibleFolders = normalizedQuery
+    ? folders.filter(f => matchesArabic(f.name, query))
+    : folders;
+
+  const submitNewFolder = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newName.trim();
+    if (!trimmed) return;
+    onCreateFolder(trimmed);
+    onDone();
+  };
+
+  return (
+    <div className="folder-submenu" onClick={e => e.stopPropagation()}>
+      <div className="folder-submenu-search">
+        <Search size={15} className="folder-submenu-search-icon" aria-hidden="true" />
+        <input
+          type="text"
+          value={query}
+          onChange={e => setQuery(e.target.value)}
+          placeholder="بحث عن مجلد"
+          aria-label="بحث عن مجلد"
+          onKeyDown={e => e.stopPropagation()}
+        />
+        {query ? (
+          <button
+            type="button"
+            className="folder-submenu-clear"
+            aria-label="مسح البحث"
+            onClick={() => setQuery('')}
+          >
+            <X size={13} />
+          </button>
+        ) : null}
+      </div>
+
+      {creating ? (
+        <form className="folder-submenu-create-form" onSubmit={submitNewFolder}>
+          <input
+            ref={createInputRef}
+            type="text"
+            value={newName}
+            onChange={e => setNewName(e.target.value)}
+            placeholder="اسم المجلد الجديد..."
+            aria-label="اسم المجلد الجديد"
+            maxLength={60}
+            onKeyDown={e => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                setCreating(false);
+                setNewName('');
+              }
+            }}
+          />
+          <button type="submit" className="folder-submenu-save" disabled={!newName.trim()}>
+            إنشاء
+          </button>
+        </form>
+      ) : (
+        <button
+          type="button"
+          className="folder-submenu-btn is-create"
+          onClick={() => {
+            const trimmedQuery = query.trim();
+            if (trimmedQuery && visibleFolders.length === 0) {
+              onCreateFolder(trimmedQuery);
+              onDone();
+            } else {
+              setNewName(trimmedQuery);
+              setCreating(true);
+            }
+          }}
+        >
+          <FolderPlus size={16} />
+          <span>{query.trim() && visibleFolders.length === 0 ? `إنشاء مجلد «${query.trim()}»` : 'إنشاء مجلد'}</span>
+        </button>
+      )}
+
+      <div className="folder-submenu-line" role="separator" />
+
+      <div className="folder-submenu-list">
+        {visibleFolders.length > 0 ? (
+          visibleFolders.map(f => {
+            const active = currentFolderId === f.id;
+            return (
+              <button
+                key={f.id}
+                type="button"
+                className={`folder-submenu-btn${active ? ' is-active' : ''}`}
+                onClick={() => {
+                  onSelectFolder(f.id);
+                  onDone();
+                }}
+              >
+                <span className="folder-submenu-name">{f.name}</span>
+                {active ? <Check size={15} className="folder-submenu-check" /> : null}
+              </button>
+            );
+          })
+        ) : (
+          <div className="folder-submenu-empty">
+            {normalizedQuery ? 'لا توجد مجلدات مطابقة' : 'لا توجد مجلدات بعد'}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Single lightweight preview player shared across tall cards so only one previews at a time
+let activePreview: { audio: HTMLAudioElement; stop: () => void } | null = null;
+function stopActivePreview() {
+  if (!activePreview) return;
+  const current = activePreview;
+  activePreview = null;
+  current.stop();
+}
+
 /**
  * A tall card, its picture filling it: a label above, the title and a line at
- * the bottom. Pointing at it (or tabbing to it) shows play with add and the
- * menu beside it, and on a card holding several tracks the arrows between
- * them. Add keeps a track in the likes, and a mix or a station whole, as one
- * of the listener's playlists.
+ * the bottom. Pointing at it (or tabbing to it) adds a subtle dark scrim so
+ * the pure-white title and icons pop, glides the title upward, and reveals
+ * the quick audio Preview pill alongside Play, Add, More, and slide arrows.
  */
 function TallCard({ kind, reciterId, label, labelHref, cover, badge, title, titleHref, sub, queue, start = 0, playName, pager }: {
   kind: TallKind;
@@ -271,17 +414,129 @@ function TallCard({ kind, reciterId, label, labelHref, cover, badge, title, titl
   pager?: Pager;
 }) {
   const { queue: playerQueue, playQueue, currentTrack, isPlaying, togglePlayPause, addToQueue } = usePlayer();
-  const { playlists, saveList, deletePlaylist, isLiked, toggleLike } = usePlaylists();
+  const { playlists, folders, saveList, deletePlaylist, createFolder, movePlaylistToFolder, isLiked, toggleLike } = usePlaylists();
   const router = useRouter();
   const [picking, setPicking] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const [slideIdx, setSlideIdx] = useState(0);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+
   useEffect(() => {
     if (!copied) return;
     const t = setTimeout(() => setCopied(false), 2000);
     return () => clearTimeout(t);
   }, [copied]);
 
-  const track = queue[start];
+  // Stop this card's preview if another <audio> element starts playing or on unmount
+  useEffect(() => {
+    const onOtherPlay = (e: Event) => {
+      const target = e.target;
+      if (target instanceof HTMLAudioElement && previewAudioRef.current && target !== previewAudioRef.current) {
+        if (activePreview?.audio === previewAudioRef.current) stopActivePreview();
+      }
+    };
+    document.addEventListener('play', onOtherPlay, true);
+    return () => {
+      document.removeEventListener('play', onOtherPlay, true);
+      if (previewAudioRef.current && activePreview?.audio === previewAudioRef.current) {
+        stopActivePreview();
+      }
+    };
+  }, []);
+
+  // Multi-slide cover carousel for mix/radio tall cards (up to 4 distinct covers, like Spotify)
+  const slides = useMemo(() => {
+    if (pager) return [];
+    const seen = new Set<string>();
+    const list: { cover: string; track: Track }[] = [];
+    const firstTrack = queue[0];
+    if (cover && firstTrack) {
+      seen.add(cover);
+      list.push({ cover, track: firstTrack });
+    }
+    for (const t of queue) {
+      if (list.length >= 4) break;
+      const img = t.imageUrl || '';
+      if (img && !seen.has(img)) {
+        seen.add(img);
+        list.push({ cover: img, track: t });
+      }
+    }
+    return list;
+  }, [pager, cover, queue]);
+
+  const activeSlide = !pager && slides.length > 0 ? slides[Math.min(slideIdx, slides.length - 1)] : null;
+  const shownCover = activeSlide ? activeSlide.cover : cover;
+  const track = pager ? queue[start] : (activeSlide?.track ?? queue[start] ?? queue[0]);
+
+  const stopOwnPreview = () => {
+    if (previewAudioRef.current && activePreview?.audio === previewAudioRef.current) {
+      stopActivePreview();
+    } else if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      previewAudioRef.current = null;
+      setPreviewing(false);
+    }
+  };
+
+  const togglePreview = () => {
+    if (previewing) {
+      stopOwnPreview();
+      return;
+    }
+    if (!track?.audioUrl) return;
+    stopActivePreview();
+    if (isPlaying) togglePlayPause();
+
+    const audio = new Audio(track.audioUrl);
+    audio.volume = 0.85;
+    const stop = () => {
+      audio.pause();
+      audio.currentTime = 0;
+      if (previewAudioRef.current === audio) previewAudioRef.current = null;
+      setPreviewing(false);
+    };
+    audio.addEventListener('ended', () => {
+      if (activePreview?.audio === audio) stopActivePreview();
+      else stop();
+    });
+    audio.addEventListener('error', () => {
+      if (activePreview?.audio === audio) stopActivePreview();
+      else stop();
+    });
+    previewAudioRef.current = audio;
+    activePreview = { audio, stop };
+    setPreviewing(true);
+    audio.play().catch(() => {
+      if (activePreview?.audio === audio) stopActivePreview();
+      else stop();
+    });
+  };
+
+  const goSlide = (nextIdx: number) => {
+    if (previewing) stopOwnPreview();
+    if (pager) {
+      pager.go(nextIdx);
+    } else {
+      setSlideIdx(Math.max(0, Math.min(nextIdx, slides.length - 1)));
+    }
+  };
+
+  const warmSlides = () => {
+    if (pager) {
+      pager.warm();
+    } else {
+      slides.forEach(s => {
+        const src = thumb(s.cover, 640);
+        if (src) new Image().src = src;
+      });
+    }
+  };
+
+  const stepAt = pager ? pager.at : slideIdx;
+  const stepTotal = pager ? queue.length : slides.length;
+
   // The card's list is playing; on a card of tracks, play is for the one shown
   const mine = isPlayingList(playerQueue, queue);
   const here = mine && (kind !== 'track' || track.id == currentTrack?.id);
@@ -303,11 +558,35 @@ function TallCard({ kind, reciterId, label, labelHref, cover, badge, title, titl
     else saveList(title, queue, from);
   };
 
+  const saveIntoFolder = (folderId: string) => {
+    const listId = savedList?.id ?? saveList(title, queue, from);
+    movePlaylistToFolder(listId, folderId);
+  };
+
   const items: DropdownMenuItem[] = [kind === 'track'
     ? { label: 'أضف إلى قائمة الانتظار', onClick: () => addToQueue(track), rightIcon: <ListEnd size={18} /> }
     : { label: `أضف ${countOf(queue.length, TRACKS)} إلى قائمة الانتظار`, onClick: () => queue.forEach(addToQueue), rightIcon: <ListEnd size={18} /> }];
   if (kind === 'track') items.push({ label: 'أضف إلى قائمة تشغيل', onClick: () => setPicking(true), rightIcon: <SquarePlus size={18} /> });
   items.push({ label: keepLabel, onClick: keep, rightIcon: kept ? <Check size={18} /> : <Plus size={18} /> });
+  if (kind !== 'track') {
+    items.push({
+      type: 'submenu',
+      label: 'إضافة إلى مجلد',
+      icon: <Folder size={17} />,
+      renderSubmenu: closeAll => (
+        <FolderSubmenu
+          folders={folders}
+          currentFolderId={savedList?.folderId}
+          onSelectFolder={folderId => saveIntoFolder(folderId)}
+          onCreateFolder={name => {
+            const fid = createFolder(name);
+            saveIntoFolder(fid);
+          }}
+          onDone={closeAll}
+        />
+      ),
+    });
+  }
   items.push({ type: 'divider' });
   if (kind === 'track') items.push({ label: 'صفحة المقطع', onClick: () => router.push(titleHref), rightIcon: <Music2 size={18} /> });
   if (kind === 'radio') items.push({ label: 'صفحة الراديو', onClick: () => router.push(titleHref), rightIcon: <Radio size={18} /> });
@@ -320,59 +599,84 @@ function TallCard({ kind, reciterId, label, labelHref, cover, badge, title, titl
     rightIcon: <Link2 size={18} />,
   });
 
+  const openCard = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, a, input, [role="menu"]')) return;
+    stopOwnPreview();
+    router.push(titleHref);
+  };
+
   return (
     <article className="more-card">
       {labelHref
         ? <Link href={labelHref} prefetch={false} className="more-card-label">{label}</Link>
         : <span className="more-card-label">{label}</span>}
-      <div className={`more-card-body${mine ? ' is-current' : ''}`} onMouseEnter={pager?.warm}>
-        {/* Keyed by the picture, so the next track's fades in */}
-        <img key={cover} src={thumb(cover, 640)} alt="" loading="lazy" decoding="async" />
+      <div
+        className={`more-card-body${mine ? ' is-current' : ''}${previewing ? ' is-previewing' : ''}`}
+        onMouseEnter={warmSlides}
+        onClick={openCard}
+      >
+        {/* Keyed by the picture, so the next slide's fades in */}
+        <img key={shownCover} src={thumb(shownCover, 640)} alt="" loading="lazy" decoding="async" />
         {badge ? <span className="more-card-badge">{badge}</span> : null}
-        {pager && queue.length > 1 ? (
+        {stepTotal > 1 ? (
           <>
-            <span className="more-card-dots" aria-hidden="true">
-              {queue.map((t, i) => <i key={t.id} className={i === pager.at ? 'is-on' : undefined} />)}
-            </span>
+            {pager ? (
+              <span className="more-card-dots" aria-hidden="true">
+                {queue.map((t, i) => <i key={t.id} className={i === pager.at ? 'is-on' : undefined} />)}
+              </span>
+            ) : null}
             <button
               type="button"
               className="more-card-step is-prev"
-              onClick={() => pager.go(pager.at - 1)}
-              disabled={pager.at === 0}
-              aria-label={`المقطع السابق، ${label}`}
+              onClick={e => { e.stopPropagation(); goSlide(stepAt - 1); }}
+              disabled={stepAt === 0}
+              aria-label={`الشريحة السابقة، ${label}`}
             >
-              <ChevronRight size={24} />
+              <ChevronRight size={22} />
             </button>
             <button
               type="button"
               className="more-card-step is-next"
-              onClick={() => pager.go(pager.at + 1)}
-              disabled={pager.at === queue.length - 1}
-              aria-label={`المقطع التالي، ${label}`}
+              onClick={e => { e.stopPropagation(); goSlide(stepAt + 1); }}
+              disabled={stepAt === stepTotal - 1}
+              aria-label={`الشريحة التالية، ${label}`}
             >
-              <ChevronLeft size={24} />
+              <ChevronLeft size={22} />
             </button>
           </>
         ) : null}
         <div className="more-card-info">
-          <Link href={titleHref} prefetch={false} className="more-card-title">{title}</Link>
-          <div className="more-card-bar">
+          <div className="more-card-meta">
+            <Link href={titleHref} prefetch={false} className="more-card-title" onClick={() => stopOwnPreview()}>{title}</Link>
             <span className="more-card-sub">{sub}</span>
-            {/* The menu, add, then play at the card's edge. The menu opens
-                upwards from the row, so it stays inside the card */}
+          </div>
+          <div className="more-card-controls">
+            {track?.audioUrl ? (
+              <button
+                type="button"
+                className={`more-card-preview${previewing ? ' is-active' : ''}`}
+                onClick={e => { e.stopPropagation(); togglePreview(); }}
+                aria-pressed={previewing}
+                aria-label={previewing ? `إيقاف معاينة ${track.title}` : `معاينة ${track.title}`}
+                title={previewing ? 'إيقاف المعاينة' : 'معاينة سريعة'}
+              >
+                {previewing ? <Volume2 size={15} /> : <VolumeX size={15} />}
+                <span>{previewing ? track.title : 'معاينة'}</span>
+              </button>
+            ) : <span />}
             <div className="more-card-actions">
               <DropdownMenu
                 buttonContent={<span className="more-card-tool" title="المزيد"><Ellipsis size={20} strokeWidth={2.5} /></span>}
                 items={items}
                 label={`خيارات ${title}`}
-                style={{ position: 'static' }}
-                menuStyle={{ minWidth: '230px', top: 'auto', bottom: '100%', marginTop: 0, marginBottom: '10px' }}
+                menuStyle={{ minWidth: '240px' }}
               />
               <span className="more-card-keep">
                 <button
                   type="button"
                   className={`more-card-tool is-add${kept ? ' is-kept' : ''}`}
-                  onClick={keep}
+                  onClick={e => { e.stopPropagation(); keep(); }}
                   aria-label={`${keepLabel}: ${title}`}
                   title={keepLabel}
                 >
@@ -388,11 +692,16 @@ function TallCard({ kind, reciterId, label, labelHref, cover, badge, title, titl
               </span>
               <button
                 type="button"
-                className="more-card-play"
-                onClick={() => (here ? togglePlayPause() : playQueue(queue, start))}
+                className={`more-card-play${playing ? ' is-playing' : ''}`}
+                onClick={e => {
+                  e.stopPropagation();
+                  stopOwnPreview();
+                  if (here) togglePlayPause();
+                  else playQueue(queue, start);
+                }}
                 aria-label={playing ? `إيقاف ${playName}` : `تشغيل ${playName}`}
               >
-                {playing ? <Pause size={26} fill="currentColor" strokeWidth={0} /> : <Play size={26} fill="currentColor" strokeWidth={0} />}
+                {playing ? <Pause size={22} fill="currentColor" strokeWidth={0} /> : <Play size={22} fill="currentColor" strokeWidth={0} />}
               </button>
             </div>
           </div>

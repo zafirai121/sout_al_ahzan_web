@@ -17,6 +17,7 @@ import DropdownMenu from '@/components/DropdownMenu';
 import TrackRows from '@/components/TrackRows';
 import { getTrackData } from '@/utils/data_mapper';
 import { COVER_PLACEHOLDER, thumb } from '@/utils/image';
+import { paletteStyle, usePalette } from '@/utils/palette';
 import { totalTime } from '@/utils/duration';
 import { countOf, TRACKS } from '@/utils/plural';
 import { Track } from '@/types';
@@ -76,6 +77,12 @@ function PlaylistView({ id, fresh }: { id: string; fresh: boolean }) {
   );
   const tracks = useMemo(() => items.map(i => i.track), [items]);
   const queue = useMemo(() => tracks.filter(t => t.audioUrl), [tracks]);
+  const firstCover = useMemo(() => {
+    if (likes) return null;
+    const found = tracks.find(t => t.imageUrl && t.imageUrl !== COVER_PLACEHOLDER);
+    return found?.imageUrl ?? null;
+  }, [likes, tracks]);
+  const palette = usePalette(firstCover);
 
   const [renaming, setRenaming] = useState(fresh);
   const [deleting, setDeleting] = useState(false);
@@ -135,7 +142,7 @@ function PlaylistView({ id, fresh }: { id: string; fresh: boolean }) {
   };
 
   return (
-    <div className="content-inner pls-page">
+    <div className="content-inner pls-page" style={paletteStyle(palette)}>
       <div className="pls-hero-frame">
         <section className="pls-hero" aria-labelledby="pls-name">
           <Cover tracks={tracks} likes={likes} big />

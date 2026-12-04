@@ -10,6 +10,7 @@ import { CategoryTiles, NewReleaseCard, RecentTracks, ReciterCard, Shelf, TrackC
 import { CategoryShelf, FansOf, MadeForYou, MoreFromReciters, NewReciters, ReciterOfTheDay, Seed } from '@/components/home/HomeExtras';
 import '@/components/home/home.css';
 import { useBrowserValue } from '@/utils/browser_value';
+import { paletteStyle, usePalette } from '@/utils/palette';
 
 interface HomeClientProps {
   poems: DbAudioTrack[];
@@ -96,11 +97,17 @@ export default function HomeClient(initialData: HomeClientProps) {
   const [picks, setPicks] = useState<Picks | null>(null);
   if (recentLoaded && !picks) setPicks(pickSeeds(recentTracks, popularPoems));
 
+  // Dynamic ambient cover gradient at the top of Home (defaults to Reciter of the Day's photo, updates softly on card hover)
+  const [hoveredCover, setHoveredCover] = useState<string | null>(null);
+  const [spotlightCover, setSpotlightCover] = useState<string | null>(null);
+  const ambientCover = hoveredCover || spotlightCover || releases[0]?.imageUrl || recentTracks[0]?.imageUrl || popularPoems[0]?.image_url || null;
+  const homePalette = usePalette(ambientCover);
+
   return (
-    <div className="content-inner home">
+    <div className="content-inner home home-ambient" style={paletteStyle(homePalette)}>
       <h1 className="sr-only">صوت الأحزان: لطميات وقصائد حسينية بصوت أشهر الرواديد</h1>
 
-      <ReciterOfTheDay />
+      <ReciterOfTheDay onCoverReady={setSpotlightCover} />
 
       <CategoryTiles />
 
@@ -108,13 +115,13 @@ export default function HomeClient(initialData: HomeClientProps) {
 
       {releases.length > 0 ? (
         <Shelf title="أحدث الإصدارات" href="/explore?type=recent">
-          {releases.map(item => <NewReleaseCard key={item.reciterId} item={item} />)}
+          {releases.map(item => <NewReleaseCard key={item.reciterId} item={item} onHoverCover={setHoveredCover} />)}
         </Shelf>
       ) : null}
 
       {reciters.length > 0 ? (
         <Shelf title="الرواديد" href="/explore?type=reciters">
-          {reciters.map(item => <ReciterCard key={item.id} item={item} />)}
+          {reciters.map(item => <ReciterCard key={item.id} item={item} onHoverCover={setHoveredCover} />)}
         </Shelf>
       ) : null}
 
@@ -126,7 +133,7 @@ export default function HomeClient(initialData: HomeClientProps) {
 
       {fridayTracks.length > 0 ? (
         <Shelf title="أدعية ومناجاة" subtitle={dayLine || undefined} href="/category/dua">
-          {fridayTracks.map(item => <TrackCard key={item.id} item={item} />)}
+          {fridayTracks.map(item => <TrackCard key={item.id} item={item} onHoverCover={setHoveredCover} />)}
         </Shelf>
       ) : null}
 
@@ -136,7 +143,7 @@ export default function HomeClient(initialData: HomeClientProps) {
 
       {likedTracks.length > 0 ? (
         <Shelf title="المفضلة" href="/playlists?id=likes">
-          {likedTracks.slice(-12).reverse().map(item => <TrackCard key={item.id} item={item} />)}
+          {likedTracks.slice(-12).reverse().map(item => <TrackCard key={item.id} item={item} onHoverCover={setHoveredCover} />)}
         </Shelf>
       ) : null}
 

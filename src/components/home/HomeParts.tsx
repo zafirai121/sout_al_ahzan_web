@@ -39,9 +39,12 @@ function usePlayToggle() {
 
 /** A track's square card. `queue`: what plays on after it (the cards around it) */
 /** A reciter's new release ("جديد محمد حجيرات"): opens their page on it. */
-export function NewReleaseCard({ item }: { item: NewRelease }) {
+export function NewReleaseCard({ item, onHoverCover }: { item: NewRelease; onHoverCover?: (url: string) => void }) {
   return (
-    <article className="home-card">
+    <article
+      className="home-card"
+      onMouseEnter={item.imageUrl && onHoverCover ? () => onHoverCover(item.imageUrl!) : undefined}
+    >
       <div className="home-card-cover">
         <Link href={item.href} prefetch={false} tabIndex={-1} aria-hidden="true">
           <img src={thumb(item.imageUrl, 320)} alt="" width={320} height={320} loading="lazy" decoding="async" />
@@ -58,12 +61,15 @@ export function NewReleaseCard({ item }: { item: NewRelease }) {
   );
 }
 
-export function TrackCard({ item, queue }: { item: DbAudioTrack | Track; queue?: Track[] }) {
+export function TrackCard({ item, queue, onHoverCover }: { item: DbAudioTrack | Track; queue?: Track[]; onHoverCover?: (url: string) => void }) {
   const track = getTrackData(item);
   const { isPlayingNow, toggle } = usePlayToggle();
   const playing = isPlayingNow(track);
   return (
-    <article className={`home-card${playing ? ' is-playing' : ''}`}>
+    <article
+      className={`home-card${playing ? ' is-playing' : ''}`}
+      onMouseEnter={track.imageUrl && onHoverCover ? () => onHoverCover(track.imageUrl!) : undefined}
+    >
       <div className="home-card-cover">
         <Link href={`/track?id=${track.id}`} prefetch={false} tabIndex={-1} aria-hidden="true">
           <img src={thumb(track.imageUrl, 320)} alt="" width={320} height={320} loading="lazy" decoding="async" />
@@ -89,7 +95,7 @@ export function TrackCard({ item, queue }: { item: DbAudioTrack | Track; queue?:
   );
 }
 
-export function ReciterCard({ item }: { item: DbReciter }) {
+export function ReciterCard({ item, onHoverCover }: { item: DbReciter; onHoverCover?: (url: string) => void }) {
   const reciter = getReciterData(item);
   // No photo yet: the cover of their most listened track
   const missing = !item.image_url;
@@ -100,9 +106,15 @@ export function ReciterCard({ item }: { item: DbReciter }) {
     trackPictureOf(String(item.id)).then(url => { if (live) setPicture(url); });
     return () => { live = false; };
   }, [missing, item.id]);
+  const coverSrc = picture || reciter.imageUrl;
   return (
-    <Link href={`/reciter?id=${reciter.id}`} prefetch={false} className="home-reciter">
-      <img src={thumb(picture || reciter.imageUrl, 320)} alt="" width={320} height={320} loading="lazy" decoding="async" />
+    <Link
+      href={`/reciter?id=${reciter.id}`}
+      prefetch={false}
+      className="home-reciter"
+      onMouseEnter={coverSrc && onHoverCover ? () => onHoverCover(coverSrc) : undefined}
+    >
+      <img src={thumb(coverSrc, 320)} alt="" width={320} height={320} loading="lazy" decoding="async" />
       <span className="home-reciter-name">{reciter.name}</span>
     </Link>
   );

@@ -12,6 +12,15 @@
   padding: 0 8px;
   color: var(--text-base);
   user-select: none;
+  border-radius: var(--radius-md);
+  transition: background 0.6s ease;
+}
+.player--tinted {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--hero-accent, transparent) 24%, transparent) 0%,
+    color-mix(in srgb, var(--hero-main, transparent) 30%, transparent) 100%
+  );
 }
 .player--empty {
   display: flex;

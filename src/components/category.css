@@ -1,13 +1,268 @@
-/* A category's page (CategoryClient): play with its buttons beside it, then the tracks */
+/* A category's page (CategoryClient): dynamic circular reciter hero,
+   circular reciters selector strip, action bar, and filtered tracks list. */
+
+.category-page {
+  padding: 0 !important;
+  background-color: var(--bg-panel);
+  min-height: 100%;
+}
+
+.category-hero-bg {
+  background-image: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--hero-main, #7A1F2B) 90%, #121212) 0%,
+    color-mix(in srgb, var(--hero-accent, #3a1419) 55%, var(--bg-panel)) 260px,
+    var(--bg-panel) 500px,
+    transparent 500px
+  );
+  transition: background-image 0.55s ease;
+}
+
+.category-hero {
+  background: linear-gradient(transparent 0%, rgba(0, 0, 0, 0.38) 100%);
+  align-items: center;
+  gap: 28px;
+}
+
+/* Circular top hero cover matching the selected reciter */
+.category-hero-cover {
+  flex: none;
+  width: 220px;
+  height: 220px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--hero-main, #333) 80%, #111);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55), 0 0 0 3px rgba(255, 255, 255, 0.12);
+}
+
+.category-hero-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  animation: cat-fade-in 0.3s ease;
+}
+
+@keyframes cat-fade-in {
+  from { opacity: 0.35; transform: scale(1.03); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.category-hero-fallback {
+  color: #ffffff;
+  font-size: 28px;
+  font-weight: 800;
+  text-align: center;
+  padding: 18px;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+
+.category-hero-info {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  gap: 8px;
+}
+
+.category-hero-kicker {
+  font-size: var(--text-md);
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.category-hero-title {
+  font-size: clamp(30px, 3.6vw, 52px);
+  color: #ffffff;
+  font-weight: 800;
+  line-height: 1.2;
+  margin: 0;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.45);
+}
+
+.category-hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin-top: 6px;
+}
+
+.category-hero-count {
+  color: #ffffff;
+  font-weight: 700;
+  font-size: var(--text-md);
+}
+
+.category-reciter-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  background: rgba(0, 0, 0, 0.32);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.category-reciter-link:hover {
+  background: rgba(0, 0, 0, 0.52);
+  border-color: rgba(255, 255, 255, 0.5);
+}
+
+/* ---------- Top Circular Reciters Strip ---------- */
+.category-reciters {
+  padding: 20px 24px 6px;
+}
+
+.category-reciters-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.category-reciters-title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.category-reciters-title-wrap h2 {
+  font-size: var(--text-xl);
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.category-reciters-hint {
+  font-size: var(--text-sm);
+  color: var(--text-base);
+}
+
+.category-reciters-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.category-all-pill {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-bright);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.category-all-pill:hover {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.category-all-pill.is-active {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.category-reciters-rail {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  padding: 6px 2px 10px;
+}
+
+.category-reciters-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.category-reciter-chip {
+  flex: none;
+  width: 108px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 4px;
+  background: transparent;
+  color: var(--text-bright);
+  text-align: center;
+  transition: transform 0.16s ease;
+}
+
+.category-reciter-chip:hover,
+.category-reciter-chip.is-active {
+  background: transparent;
+}
+
+.category-reciter-avatar {
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: var(--bg-elevated);
+  color: var(--text-base);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.35);
+  transition: box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.category-reciter-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.category-reciter-chip:hover .category-reciter-avatar {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.45), 0 10px 20px rgba(0, 0, 0, 0.45);
+  transform: scale(1.04);
+}
+
+.category-reciter-chip.is-active .category-reciter-avatar {
+  box-shadow: 0 0 0 3px var(--primary), 0 10px 22px rgba(0, 0, 0, 0.5);
+  transform: scale(1.04);
+}
+
+.category-reciter-name {
+  width: 100%;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.9);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color 0.16s ease;
+}
+
+.category-reciter-chip.is-active .category-reciter-name {
+  color: var(--primary);
+}
+
+/* ---------- Action Bar & Track List ---------- */
 .category-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  padding: 24px;
+  padding: 16px 24px 20px;
 }
+
 .category-actions .big-play-btn:disabled { opacity: 0.5; cursor: default; }
-/* As on the track and reciter pages: white, no outline, a faint round ground under the pointer */
+
 .category-icon-btn {
   width: 48px;
   height: 48px;
@@ -18,13 +273,15 @@
   color: var(--text-bright);
   transition: color 0.15s ease, background-color 0.15s ease, transform 0.1s ease;
 }
+
 .category-icon-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.1); }
 .category-icon-btn:active:not(:disabled) { transform: scale(0.92); }
 .category-icon-btn:disabled { opacity: 0.4; cursor: default; }
 .category-note { font-size: var(--text-sm); color: var(--primary); }
 .category-list { padding: 0 24px; }
+.category-loading { padding: 12px 24px 36px; color: var(--text-base); }
+.category-empty { color: var(--text-base); padding: 40px; text-align: center; }
 
-/* More of the list, and how many are left */
 .category-more {
   display: flex;
   flex-direction: column;
@@ -34,5 +291,25 @@
   font-size: var(--text-sm);
   color: var(--text-base);
 }
-/* The most listened, under the list */
+
 .category-top { margin-top: 44px; padding-bottom: 40px; }
+
+@media (max-width: 768px) {
+  .category-hero-cover {
+    width: 160px;
+    height: 160px;
+  }
+  .category-reciter-chip {
+    width: 96px;
+  }
+  .category-reciter-avatar {
+    width: 72px;
+    height: 72px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .category-hero-cover img { animation: none; }
+  .category-reciter-avatar,
+  .category-hero-bg { transition: none; }
+}

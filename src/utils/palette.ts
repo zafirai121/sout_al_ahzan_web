@@ -129,11 +129,13 @@ export function usePalette(url: string | null | undefined): Palette | null {
       if (live) setPalette(found);
     };
     // Its small copy first, the picture as stored if that won't do (Cloudflare's
-    // resizing doesn't allow reading). Each asked for at an address of its own:
-    // the same picture shown on the page is kept by the browser without leave
-    // to read it, and would be handed back instead
+    // resizing doesn't allow reading). Unwrap /cdn-cgi/image/ if passed. Each asked
+    // for at an address of its own: the same picture shown on the page is kept by
+    // the browser without leave to read it, and would be handed back instead.
+    const cdnMatch = url.match(/\/cdn-cgi\/image\/[^/]+\/(https?:\/\/.+)$/);
+    const cleanUrl = cdnMatch ? cdnMatch[1] : url;
     const own = (src: string) => `${src}${src.includes('?') ? '&' : '?'}palette`;
-    const tries = [...new Set([thumb(url, 48), url].filter((s): s is string => !!s && !s.includes('/cdn-cgi/')))].map(own);
+    const tries = [...new Set([thumb(cleanUrl, 48), cleanUrl].filter((s): s is string => !!s && !s.includes('/cdn-cgi/')))].map(own);
     const attempt = (i: number) => {
       if (i >= tries.length) return done(null);
       const img = new Image();

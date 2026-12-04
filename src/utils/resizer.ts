@@ -9,6 +9,12 @@ export const startResizing = (e: React.MouseEvent, side: 'right' | 'left') => {
   e.preventDefault();
   const startX = e.clientX;
   const isRight = side === 'right';
+  if (isRight) {
+    try {
+      localStorage.setItem('soutalahzan_library_mode', 'normal');
+      window.dispatchEvent(new Event('sawt-sidebar-resize'));
+    } catch {}
+  }
 
   const initialWidth = parseInt(getComputedStyle(document.documentElement).getPropertyValue(VARIABLE[side])) || 350;
   let width = initialWidth;

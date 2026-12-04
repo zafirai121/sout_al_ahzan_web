@@ -4,11 +4,13 @@
 
 .pls-page {
   --pls-gold: #6b5418;
+  --hero-main: #6b5418;
+  --hero-accent: #4d3c12;
   display: flex;
   flex-direction: column;
 }
 
-/* ---------- The header: gold, from edge to edge of the panel ---------- */
+/* ---------- The header: dynamic cover colour (gold fallback), edge to edge ---------- */
 .pls-hero-frame { container-type: inline-size; margin: -32px -24px 0; }
 .pls-hero {
   min-height: 300px;
@@ -17,8 +19,9 @@
   gap: 24px;
   padding: 56px 24px 24px;
   background:
-    linear-gradient(transparent, rgba(0, 0, 0, 0.22)),
-    linear-gradient(160deg, #a07c22 0%, var(--pls-gold) 55%, #4d3c12 100%);
+    linear-gradient(transparent, rgba(0, 0, 0, 0.28)),
+    linear-gradient(160deg, color-mix(in srgb, var(--hero-main) 130%, #ffffff 10%) 0%, var(--hero-main) 55%, var(--hero-accent) 100%);
+  transition: background 0.55s ease;
 }
 .pls-hero > .pls-cover {
   flex-shrink: 0;
@@ -93,7 +96,7 @@
   inset-inline: -24px;
   height: 260px;
   z-index: -1;
-  background: linear-gradient(color-mix(in srgb, var(--pls-gold) 62%, #121212), transparent);
+  background: linear-gradient(color-mix(in srgb, var(--hero-main) 62%, #121212), transparent);
   pointer-events: none;
 }
 .pls-bar {
