@@ -10,7 +10,16 @@
 import { SUPABASE_URL } from './seo.js';
 
 export const GEMINI_BASE = 'https://generativelanguage.googleapis.com';
-export const DEFAULT_MODEL = 'gemini-2.5-flash';
+// gemini-2.5-flash is no longer offered to new keys (Google, December 2026).
+// Tried on the library's tracks: 3.5 Flash writes the words best (about 45 s
+// for 4 minutes of audio); 3.5 Flash-Lite answers in 10 s with more mistakes
+export const DEFAULT_MODEL = 'gemini-3.5-flash';
+/**
+ * How much 3.x models think first (GEMINI_THINKING: MINIMAL, LOW, MEDIUM,
+ * HIGH). Unset: the model's own choice, which wrote the words best and no
+ * slower than MINIMAL when tried
+ */
+export const DEFAULT_THINKING = '';
 
 /** Longest track written on request (scripts/batch_lyrics.py has its own) */
 export const MAX_SECONDS = 30 * 60;
@@ -51,17 +60,20 @@ export const RESPONSE_SCHEMA = {
   },
 };
 
+const THINKING_LEVELS = new Set(['MINIMAL', 'LOW', 'MEDIUM', 'HIGH']);
+
 /** The request for one file already uploaded to Gemini */
-export function generateRequest(model, fileUri, mimeType) {
+export function generateRequest(model, fileUri, mimeType, thinkingLevel = DEFAULT_THINKING) {
   const generationConfig = {
     temperature: 0.2,
     maxOutputTokens: 32768,
     responseMimeType: 'application/json',
     responseSchema: RESPONSE_SCHEMA,
   };
-  // 2.5 Flash thinks by default; writing down what is heard needs none, and
-  // the listener waits for the answer
+  // 2.5 Flash thinks by default, and wrote no better for it; 3.x is given a
+  // level only when one is set (it refuses a budget)
   if (/^gemini-2\.5-flash/.test(model)) generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  else if (/^gemini-3/.test(model) && THINKING_LEVELS.has(thinkingLevel)) generationConfig.thinkingConfig = { thinkingLevel };
   return {
     contents: [{ role: 'user', parts: [{ fileData: { mimeType, fileUri } }, { text: PROMPT }] }],
     generationConfig,
@@ -186,6 +198,8 @@ export class LyricsError extends Error {
 // Busy or out of quota (429) and Google's own failures (5xx) may pass; anything else won't
 const failed = (res, step) => new LyricsError(`${step}: ${res.status}`, { retry: res.status === 429 || res.status >= 500 });
 
+const BUSY_PAUSES = [5000, 15000];
+
 // Gemini's own reasons to stop or refuse; none of them changes on asking again
 const REFUSED = new Set(['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII', 'LANGUAGE', 'OTHER', 'MAX_TOKENS', 'MALFORMED_FUNCTION_CALL']);
 
@@ -195,7 +209,7 @@ const REFUSED = new Set(['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTEN
  * resumable upload; the uploaded copy is deleted from Google's servers in
  * every case once it has been read.
  */
-export async function transcribe({ apiKey, model = DEFAULT_MODEL, body, size, mimeType, name, fetchImpl = fetch, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+export async function transcribe({ apiKey, model = DEFAULT_MODEL, thinkingLevel = DEFAULT_THINKING, body, size, mimeType, name, fetchImpl = fetch, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   if (!/^[a-z0-9][a-z0-9.-]{0,80}$/.test(model)) throw new LyricsError('bad model name');
   const key = { 'x-goog-api-key': apiKey };
   const call = async (url, init) => {
@@ -245,12 +259,19 @@ export async function transcribe({ apiKey, model = DEFAULT_MODEL, body, size, mi
     if (file.state === 'FAILED') throw new LyricsError('Gemini could not read the file');
     if (file.state === 'PROCESSING') throw new LyricsError('file still processing', { retry: true });
 
-    // 4. The words
-    const res = await call(`${GEMINI_BASE}/v1beta/models/${model}:generateContent`, {
+    // 4. The words. Gemini is often busy for a moment (503, 429): the file is
+    // already there, so it is asked twice more, after 5 and 15 seconds
+    const ask = () => call(`${GEMINI_BASE}/v1beta/models/${model}:generateContent`, {
       method: 'POST',
       headers: { ...key, 'content-type': 'application/json' },
-      body: JSON.stringify(generateRequest(model, file.uri, file.mimeType || mimeType)),
+      body: JSON.stringify(generateRequest(model, file.uri, file.mimeType || mimeType, thinkingLevel)),
     });
+    let res = await ask();
+    for (const pause of BUSY_PAUSES) {
+      if (res.status !== 503 && res.status !== 429) break;
+      await wait(pause);
+      res = await ask();
+    }
     if (!res.ok) throw failed(res, 'generate');
     const answer = await res.json().catch(() => null);
     if (answer?.promptFeedback?.blockReason) throw new LyricsError(`refused: ${answer.promptFeedback.blockReason}`);

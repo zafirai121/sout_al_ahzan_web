@@ -14,12 +14,13 @@
 //      503 { status: 'none' } Gemini busy, try again later.
 //
 // Pages secrets: GEMINI_API_KEY (Google AI Studio), SUPABASE_SERVICE_ROLE_KEY;
-// GEMINI_MODEL optional (gemini-2.5-flash by default).
+// GEMINI_MODEL optional (gemini-3.5-flash by default), GEMINI_THINKING optional
+// (MINIMAL, LOW, MEDIUM or HIGH; unset, the model chooses).
 // (tests: scripts/site/synced_lyrics.test.mjs)
 import { json, getCaller, db } from '../../cloudflare/server-api.js';
 import { SUPABASE_URL, SUPABASE_KEY, isValidId } from '../../cloudflare/seo.js';
 import {
-  DEFAULT_MODEL, STALE_LOCK_MS, LyricsError, audioMime, audioSource, cleanLines, durationSeconds,
+  DEFAULT_MODEL, DEFAULT_THINKING, STALE_LOCK_MS, LyricsError, audioMime, audioSource, cleanLines, durationSeconds,
   linesToText, noteLyricsRequest, overLyricsLimit, tooLong, transcribe,
 } from '../../cloudflare/lyrics.js';
 
@@ -132,6 +133,7 @@ export async function onRequestPost({ request, env }) {
     const raw = await transcribe({
       apiKey: env.GEMINI_API_KEY,
       model: env.GEMINI_MODEL || DEFAULT_MODEL,
+      thinkingLevel: env.GEMINI_THINKING || DEFAULT_THINKING,
       body: readable,
       size: audio.size,
       mimeType: audio.mimeType,

@@ -17,7 +17,8 @@ Run from a computer, never from the site:
     python scripts/batch_lyrics.py --limit 20 --dry-run
 
 Keeps within Gemini's free quota: 6 seconds between tracks, and on 429
-(too many requests) it waits 60 seconds and asks again. Each track is locked
+(too many requests) or 503 (busy) it waits 60 seconds and asks again.
+GEMINI_MODEL and GEMINI_THINKING may be set as for the site. Each track is locked
 ('processing') while it is written, so the site never writes the same one at
 the same time; a track it can't finish is given back ('none') or marked
 'failed' when Gemini refuses it or hears no words. Keys are never printed.
@@ -39,7 +40,8 @@ import requests
 from google import genai
 from google.genai import errors, types
 
-DEFAULT_MODEL = "gemini-2.5-flash"
+# gemini-2.5-flash is no longer offered to new keys; 3.5 Flash wrote the words best
+DEFAULT_MODEL = "gemini-3.5-flash"
 DELAY_SECONDS = 6
 RATE_LIMIT_WAIT = 60
 MAX_TRIES = 5
@@ -172,7 +174,7 @@ def download(url, folder):
     return path, mime
 
 
-def transcribe(client, model, path, mime, name):
+def transcribe(client, model, path, mime, name, thinking_level=""):
     """Gemini's lines for one file; its uploaded copy is deleted in every case."""
     uploaded = client.files.upload(file=path, config={"mime_type": mime, "display_name": name})
     try:
@@ -194,8 +196,11 @@ def transcribe(client, model, path, mime, name):
             "response_mime_type": "application/json",
             "response_schema": RESPONSE_SCHEMA,
         }
+        # As cloudflare/lyrics.js: no thinking for 2.5 Flash; a level for 3.x only when one is set
         if model.startswith("gemini-2.5-flash"):
             config["thinking_config"] = {"thinking_budget": 0}
+        elif model.startswith("gemini-3") and thinking_level in ("MINIMAL", "LOW", "MEDIUM", "HIGH"):
+            config["thinking_config"] = {"thinking_level": thinking_level}
         response = client.models.generate_content(model=model, contents=[uploaded, PROMPT], config=config)
 
         feedback = getattr(response, "prompt_feedback", None)
@@ -232,6 +237,7 @@ def main():
     supabase_url = os.environ["SUPABASE_URL"]
     db = Supabase(supabase_url, os.environ["SUPABASE_SERVICE_ROLE_KEY"])
     model = os.environ.get("GEMINI_MODEL") or DEFAULT_MODEL
+    thinking_level = (os.environ.get("GEMINI_THINKING") or "").upper()
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
 
     rows = db.get(
@@ -272,7 +278,7 @@ def main():
             try:
                 with tempfile.TemporaryDirectory() as folder:
                     path, mime = download(url, folder)
-                    raw = transcribe(client, model, path, mime, f"track-{track_id}")
+                    raw = transcribe(client, model, path, mime, f"track-{track_id}", thinking_level)
                 lines = clean_lines(raw, duration)
                 if not lines:
                     raise Refused("no words")
@@ -291,8 +297,9 @@ def main():
                 failed += 1
                 break
             except errors.APIError as err:
-                if err.code == 429 and attempt < MAX_TRIES:
-                    print(f"{label}: Gemini says too many requests; waiting {RATE_LIMIT_WAIT} s (try {attempt}/{MAX_TRIES})")
+                # 429: too many requests; 503: Gemini busy (often, for a moment)
+                if err.code in (429, 503) and attempt < MAX_TRIES:
+                    print(f"{label}: Gemini {'says too many requests' if err.code == 429 else 'is busy'}; waiting {RATE_LIMIT_WAIT} s (try {attempt}/{MAX_TRIES})")
                     time.sleep(RATE_LIMIT_WAIT)
                     continue
                 if isinstance(err, errors.ClientError) and err.code != 429:

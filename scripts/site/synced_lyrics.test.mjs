@@ -70,8 +70,10 @@ test('theRequestAsksForTheSchemaAndNoThinking', () => {
   assert.equal(req.generationConfig.responseSchema.type, 'ARRAY');
   assert.deepEqual(req.generationConfig.responseSchema.items.required, ['time', 'text']);
   assert.deepEqual(req.generationConfig.thinkingConfig, { thinkingBudget: 0 });
-  // Other models are sent no thinking budget (newer ones refuse it)
-  assert.equal(generateRequest('gemini-3-flash', 'u', 'audio/mpeg').generationConfig.thinkingConfig, undefined);
+  // 3.x refuses a budget: a level only when one is set
+  assert.equal(generateRequest('gemini-3.5-flash', 'u', 'audio/mpeg').generationConfig.thinkingConfig, undefined);
+  assert.deepEqual(generateRequest('gemini-3.5-flash', 'u', 'audio/mpeg', 'LOW').generationConfig.thinkingConfig, { thinkingLevel: 'LOW' });
+  assert.equal(generateRequest('gemini-3.5-flash', 'u', 'audio/mpeg', 'lots').generationConfig.thinkingConfig, undefined);
 });
 
 test('theBatchScriptAsksTheSameWords', () => {
@@ -137,7 +139,7 @@ test('uploadedAskedAndDeleted', async () => {
   assert.equal(upload.headers['x-goog-upload-command'], 'upload, finalize');
   assert.equal(upload.body, 'bytes');
   assert.equal(poll.method, 'GET');
-  assert.match(generate.url, /\/v1beta\/models\/gemini-2\.5-flash:generateContent$/);
+  assert.match(generate.url, /\/v1beta\/models\/gemini-3\.5-flash:generateContent$/);
   assert.equal(del.method, 'DELETE');
   // The key goes in its header, to Google only, never in an address
   assert.ok(g.calls.every((c) => c.url.startsWith('https://generativelanguage.googleapis.com/') && !c.url.includes('key=')));
@@ -152,9 +154,18 @@ test('busyIsTriedAgainRefusedIsNotAndTheFileGoesEitherWay', async () => {
     assert.equal(err.retry, retry, JSON.stringify(opts));
     assert.ok(!err.message.includes('internal words'));
     assert.equal(g.calls.at(-1).method, 'DELETE', JSON.stringify(opts));
+    // Busy is asked twice more before giving up; a refusal is not asked again
+    assert.equal(g.calls.filter((c) => c.url.includes(':generateContent')).length, retry ? 3 : 1, JSON.stringify(opts));
   }
   const g = fakeGemini();
   await assert.rejects(transcribe({ ...args(g.fetchImpl), model: 'x/../../evil' }), /bad model/);
+});
+
+test('busyForAMomentStillGetsTheWords', async () => {
+  const g = fakeGemini();
+  let busy = 2;
+  const flaky = async (url, init) => (String(url).includes(':generateContent') && busy-- > 0 ? new Response('{}', { status: 503 }) : g.fetchImpl(url, init));
+  assert.deepEqual(await transcribe(args(flaky)), [{ time: '00:03', text: 'يا حسين' }]);
 });
 
 test('theLineBeingSungIsFound', () => {
