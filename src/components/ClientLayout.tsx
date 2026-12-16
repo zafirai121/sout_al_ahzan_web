@@ -7,6 +7,7 @@ import PlayerBar from "@/components/PlayerBar";
 import TopBar from "@/components/TopBar";
 import SideBar from "@/components/SideBar";
 import ContextBar from "@/components/ContextBar";
+import SyncedLyrics from "@/components/SyncedLyrics";
 import MobileBottomNav from "@/components/MobileBottomNav";
 import Footer from "@/components/Footer";
 
@@ -24,6 +25,23 @@ function ContextBarWrapper() {
       <div className="resizer" onMouseDown={(e) => startResizing(e, 'left')} title="تغيير حجم القائمة" />
       <ContextBar />
     </>
+  );
+}
+
+// The synced lyrics over the page, for whatever plays, while they are open
+function LyricsWrapper() {
+  const { lyricsOpen, currentTrack, toggleLyrics, seekTo, setPlaying } = usePlayer();
+  if (!lyricsOpen || !currentTrack) return null;
+  return (
+    <SyncedLyrics
+      key={currentTrack.id}
+      track={currentTrack}
+      onSeek={(time) => {
+        seekTo(time);
+        setPlaying(true);
+      }}
+      onClose={toggleLyrics}
+    />
   );
 }
 
@@ -64,10 +82,13 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
             <div className="main-wrapper">
               <SideBar />
               <div className="resizer" onMouseDown={(e) => startResizing(e, 'right')} title="تغيير حجم القائمة" />
-              <main className="main-content">
-                {children}
-                <Footer />
-              </main>
+              <div className="main-stage">
+                <main className="main-content">
+                  {children}
+                  <Footer />
+                </main>
+                <LyricsWrapper />
+              </div>
               <ContextBarWrapper />
             </div>
             <PlayerBar />

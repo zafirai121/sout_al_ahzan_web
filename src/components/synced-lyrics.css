@@ -1,0 +1,214 @@
+/* The synced lyrics over the page (SyncedLyrics). They cover the main area
+   only (.main-stage), so the side panels and the player stay; the page under
+   them keeps its place. */
+
+.lyrics-stage {
+  --lyrics-tint: #4a3b22;
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  border-radius: 8px;
+  overflow: hidden;
+  color: var(--text-bright);
+  /* The cover's colour at the top, fading into the page's dark */
+  background: linear-gradient(180deg, color-mix(in srgb, var(--lyrics-tint) 60%, var(--bg-panel)) 0%, var(--bg-panel) 80%);
+  animation: lyrics-in 0.25s ease;
+}
+@keyframes lyrics-in {
+  from { opacity: 0; transform: translateY(12px); }
+}
+
+/* ---------- Its head: the track, and the way out ---------- */
+.lyrics-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 24px;
+}
+.lyrics-head img {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-sm, 4px);
+  object-fit: cover;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+.lyrics-head-text { flex: 1; min-width: 0; }
+.lyrics-head h2 {
+  width: fit-content;
+  font-size: var(--text-lg);
+  font-weight: 800;
+  background: var(--gold-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.lyrics-head p {
+  font-size: var(--text-sm);
+  color: var(--text-base);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lyrics-close {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-base);
+  background: rgba(0, 0, 0, 0.25);
+  transition: color 0.15s ease, background 0.15s ease;
+}
+.lyrics-close:hover { color: var(--text-bright); background: rgba(0, 0, 0, 0.45); }
+
+/* ---------- The words ---------- */
+.lyrics-scroller {
+  position: relative; /* the lines' offsetTop is measured from here */
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 8px 32px 32px;
+  overscroll-behavior: contain;
+}
+/* Room above the first line and below the last, so either can stand in the middle */
+.lyrics-scroller.has-lines { padding-top: 18vh; padding-bottom: 45vh; }
+
+.lyrics-lines {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 920px;
+}
+/* As wide as its words (at most 95%, so the sung line, 5% larger, still fits) */
+.lyrics-line {
+  display: block;
+  width: fit-content;
+  max-width: 95%;
+  padding: 6px 0;
+  text-align: start;
+  font: inherit;
+  font-size: clamp(22px, 2.4vw, 34px);
+  font-weight: 800;
+  line-height: 1.55;
+  cursor: pointer;
+  transform-origin: right center;
+  transition: transform 0.35s ease;
+}
+/* Every line carries the gold gradient behind its letters; an opaque colour
+   hides it until the line is sung, when the colour fades away and the gold
+   shows through */
+.lyrics-words {
+  background: var(--gold-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: #8b8b8b;
+  transition: color 0.35s ease;
+}
+.lyrics-line.is-past .lyrics-words { color: #c9c9c9; }
+.lyrics-line:hover .lyrics-words { color: #ffffff; }
+.lyrics-line.is-active { transform: scale(1.05); }
+.lyrics-line.is-active .lyrics-words { color: transparent; }
+.lyrics-line:focus-visible {
+  outline: 2px solid var(--text-bright);
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+
+.lyrics-credit {
+  max-width: 920px;
+  margin-top: 32px;
+  font-size: var(--text-sm);
+  color: var(--text-subdued, #a7a7a7);
+}
+
+/* ---------- Waiting, and what there is when there are no lines ---------- */
+.lyrics-note {
+  max-width: 560px;
+  margin: 12vh auto 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+  font-size: var(--text-lg);
+  font-weight: 700;
+  line-height: 1.7;
+}
+.lyrics-muted {
+  font-size: var(--text-md);
+  font-weight: 400;
+  color: var(--text-base);
+}
+.lyrics-spin {
+  color: #f0d96c;
+  animation: lyrics-spin 1s linear infinite;
+}
+@keyframes lyrics-spin { to { transform: rotate(360deg); } }
+.lyrics-action {
+  margin-top: 4px;
+  padding: 10px 28px;
+  border-radius: 999px;
+  background: var(--gold-gradient);
+  color: var(--on-primary, #000);
+  font: inherit;
+  font-size: var(--text-md);
+  font-weight: 800;
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+.lyrics-action:hover { transform: scale(1.04); filter: brightness(1.08); }
+
+.lyrics-plain {
+  max-width: 720px;
+  margin: 40px auto 0;
+}
+.lyrics-plain h3 {
+  margin-bottom: 12px;
+  font-size: var(--text-md);
+  color: var(--text-base);
+}
+.lyrics-plain p {
+  white-space: pre-line;
+  font-size: var(--text-lg);
+  line-height: 2;
+  color: var(--text-bright);
+}
+
+.lyrics-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 920px;
+  padding-top: 18vh;
+}
+.lyrics-skeleton span {
+  height: 30px;
+  border-radius: 8px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.06));
+  background-size: 200% 100%;
+  animation: lyrics-shimmer 1.4s ease-in-out infinite;
+}
+@keyframes lyrics-shimmer { to { background-position: -200% 0; } }
+
+/* ---------- Phones and narrow windows ---------- */
+@media (max-width: 900px) {
+  .lyrics-stage { border-radius: 0; }
+  .lyrics-head { padding: 12px 16px; }
+  .lyrics-scroller { padding-inline: 16px; }
+  .lyrics-scroller.has-lines { padding-bottom: 40vh; }
+  .lyrics-line { font-size: 22px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lyrics-stage,
+  .lyrics-skeleton span { animation: none; }
+  .lyrics-line,
+  .lyrics-words { transition: none; }
+  .lyrics-line.is-active { transform: none; }
+  .lyrics-spin { animation-duration: 3s; }
+}

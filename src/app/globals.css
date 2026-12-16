@@ -362,6 +362,13 @@ button {
 }
 
 /* ================== Main Content Area ================== */
+/* The page, and over it the synced lyrics when they are open (SyncedLyrics) */
+.main-stage {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: flex;
+}
 .main-content {
   flex: 1;
   background-color: var(--bg-panel);

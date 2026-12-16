@@ -8,7 +8,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import {
-  CircleArrowDown, Heart, ListMusic, LoaderCircle, Pause, Play, Repeat, Shuffle,
+  CircleArrowDown, Heart, ListMusic, LoaderCircle, MicVocal, Pause, Play, Repeat, Shuffle,
   SkipBack, SkipForward, SquarePlay, Volume1, Volume2, VolumeX,
 } from 'lucide-react';
 import { usePlayer } from '@/context/PlayerContext';
@@ -98,7 +98,7 @@ export default function PlayerBar() {
   const {
     currentTrack, isPlaying, togglePlayPause, setPlaying, toggleShuffle, isShuffle,
     playPrevious, playNext, activeQueue, toggleRepeat, isRepeat, contextView,
-    toggleNowPlaying, toggleQueue, duration, audioRef, volume, isMuted, seekTo, setVolume, setIsMuted, failure,
+    toggleNowPlaying, toggleQueue, lyricsOpen, toggleLyrics, duration, audioRef, volume, isMuted, seekTo, setVolume, setIsMuted, failure,
   } = player;
   const { toggleLike, isLiked } = usePlaylists();
   const volumeAdjustable = useSyncExternalStore(noChange, canSetVolume, () => true);
@@ -303,6 +303,9 @@ export default function PlayerBar() {
       <div className="player-extras">
         <button type="button" className="player-btn" onClick={download} disabled={downloading} aria-label="تنزيل المقطع" title="تنزيل المقطع">
           {downloading ? <LoaderCircle size={18} className="player-spin" /> : <CircleArrowDown size={18} />}
+        </button>
+        <button type="button" className={`player-btn${lyricsOpen ? ' is-on' : ''}`} onClick={toggleLyrics} aria-pressed={lyricsOpen} aria-label={lyricsOpen ? 'إخفاء الكلمات' : 'إظهار الكلمات'} title={lyricsOpen ? 'إخفاء الكلمات' : 'الكلمات'}>
+          <MicVocal size={18} />
         </button>
         <button type="button" className={`player-btn${contextView === 'now-playing' ? ' is-on' : ''}`} onClick={toggleNowPlaying} aria-pressed={contextView === 'now-playing'} aria-label="لوحة المقطع الحالي" title="لوحة المقطع الحالي">
           <SquarePlay size={18} />

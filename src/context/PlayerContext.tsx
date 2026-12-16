@@ -131,6 +131,9 @@ interface PlayerContextType {
   contextView: 'now-playing' | 'queue' | null;
   toggleNowPlaying: () => void;
   toggleQueue: () => void;
+  /** The synced lyrics shown over the page (SyncedLyrics), for whatever plays */
+  lyricsOpen: boolean;
+  toggleLyrics: () => void;
   /** The last track that could not be played, for a few seconds after */
   failure: PlayFailure | null;
 }
@@ -146,6 +149,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [isRepeat, setIsRepeat] = useState(false);
   const [shuffledQueue, setShuffledQueue] = useState<Track[]>([]);
   const [contextView, setContextView] = useState<'now-playing' | 'queue' | null>('now-playing');
+  const [lyricsOpen, setLyricsOpen] = useState(false);
 
   // Audio state — lives in context so it survives navigation
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -590,6 +594,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const toggleRepeat = () => setIsRepeat(!isRepeat);
   const toggleNowPlaying = () => setContextView(prev => prev === 'now-playing' ? null : 'now-playing');
   const toggleQueue = () => setContextView(prev => prev === 'queue' ? 'now-playing' : 'queue');
+  const toggleLyrics = () => setLyricsOpen(open => !open);
 
   return (
     <PlayerContext.Provider
@@ -622,6 +627,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         contextView,
         toggleNowPlaying,
         toggleQueue,
+        lyricsOpen,
+        toggleLyrics,
         failure,
       }}
     >
