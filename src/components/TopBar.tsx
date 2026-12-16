@@ -59,7 +59,17 @@ export default function TopBar() {
         <Link href="/" aria-label="صوت الأحزان: الرئيسية">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '40px', height: '40px', cursor: 'pointer' }} title="صوت الأحزان">
             <svg width="36" height="36" viewBox="0 0 100 100" aria-hidden="true">
-              <text x="50" y="80" fontSize="90" fontWeight="900" fontStyle="italic" fontFamily="Arial, Impact, sans-serif" fill="#FBBF24" textAnchor="middle">S</text>
+              {/* The same gold gradient as --gold-gradient (globals.css), never a flat gold */}
+              <defs>
+                <linearGradient id="top-bar-logo-gold" x1="-.09" y1=".16" x2="1.09" y2=".84">
+                  <stop offset="0" stopColor="#f6e073" />
+                  <stop offset=".25" stopColor="#c28f1a" />
+                  <stop offset=".5" stopColor="#f9e37a" />
+                  <stop offset=".75" stopColor="#b78c1a" />
+                  <stop offset="1" stopColor="#f0d96c" />
+                </linearGradient>
+              </defs>
+              <text x="50" y="80" fontSize="90" fontWeight="900" fontStyle="italic" fontFamily="Arial, Impact, sans-serif" fill="url(#top-bar-logo-gold)" textAnchor="middle">S</text>
             </svg>
           </div>
         </Link>

@@ -96,7 +96,7 @@
   transition: background-color 0.15s ease;
 }
 .lib-chip:hover { background: var(--bg-press); }
-.lib-chip.is-on { background: var(--primary); color: var(--on-primary); font-weight: 700; }
+.lib-chip.is-on { background: var(--gold-gradient); color: var(--on-primary); font-weight: 700; }
 .lib-chip-clear {
   width: 28px;
   height: 28px;

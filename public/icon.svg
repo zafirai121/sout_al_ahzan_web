@@ -1,4 +1,5 @@
 <svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <defs><linearGradient id="gold" x1="-.09" y1=".16" x2="1.09" y2=".84"><stop offset="0" stop-color="#f6e073"/><stop offset=".25" stop-color="#c28f1a"/><stop offset=".5" stop-color="#f9e37a"/><stop offset=".75" stop-color="#b78c1a"/><stop offset="1" stop-color="#f0d96c"/></linearGradient></defs>
   <rect width="512" height="512" rx="120" fill="#121212" />
-  <text x="256" y="380" fontSize="360" fontWeight="900" fontStyle="italic" fontFamily="Arial, sans-serif" fill="#FBBF24" textAnchor="middle">S</text>
+  <text x="256" y="380" font-size="360" font-weight="900" font-style="italic" font-family="Arial, sans-serif" fill="url(#gold)" text-anchor="middle">S</text>
 </svg>

@@ -329,7 +329,7 @@ export default function UploadPage() {
 
             {isUploading && (
               <div style={{ width: '100%', backgroundColor: '#333', borderRadius: '8px', overflow: 'hidden', height: '6px', marginTop: '8px' }}>
-                <div style={{ width: `${uploadProgress}%`, backgroundColor: 'var(--primary)', height: '100%', transition: 'width 0.3s ease' }}></div>
+                <div style={{ width: `${uploadProgress}%`, background: 'var(--gold-gradient)', height: '100%', transition: 'width 0.3s ease' }}></div>
               </div>
             )}
             

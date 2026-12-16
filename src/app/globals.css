@@ -625,7 +625,7 @@ button {
   width: 48px;
   height: 48px;
   border-radius: 50%;
-  background-color: var(--primary);
+  background: var(--gold-gradient);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -643,7 +643,7 @@ button {
 
 .play-btn:hover {
   transform: scale(1.05) !important;
-  background-color: var(--primary-hover);
+  filter: brightness(1.08);
 }
 
 .card-title {
@@ -873,7 +873,7 @@ button {
   width: 56px;
   height: 56px;
   border-radius: 50%;
-  background-color: var(--primary);
+  background: var(--gold-gradient);
   color: #000;
   display: flex;
   align-items: center;
@@ -881,12 +881,12 @@ button {
   border: none;
   cursor: pointer;
   flex-shrink: 0;
-  transition: transform 0.2s, background-color 0.2s;
+  transition: transform 0.2s, filter 0.2s;
 }
 
 .big-play-btn:hover {
   transform: scale(1.05);
-  background-color: var(--primary-hover);
+  filter: brightness(1.08);
 }
 
 .track-page-content {
@@ -1074,7 +1074,7 @@ button {
 
 .audio-visualizer .wave-bar {
   width: 3px;
-  background-color: var(--primary);
+  background: var(--gold-gradient);
   border-radius: 2px;
   height: 4px;
 }
@@ -1294,18 +1294,18 @@ button {
   width: 56px;
   height: 56px;
   border-radius: 50%;
-  background-color: var(--primary);
+  background: var(--gold-gradient);
   border: none;
   display: flex;
   justify-content: center;
   align-items: center;
   cursor: pointer;
-  transition: transform 0.1s ease, background-color 0.2s;
+  transition: transform 0.1s ease, filter 0.2s;
   color: #000;
 }
 .btn-play-large:hover {
   transform: scale(1.04);
-  background-color: var(--primary-hover);
+  filter: brightness(1.08);
 }
 
 @media (max-width: 768px) {

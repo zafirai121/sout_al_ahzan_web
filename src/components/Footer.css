@@ -20,7 +20,7 @@
   inset: 0 0 auto;
   z-index: -1;
   height: 180px;
-  background: var(--primary);
+  background: var(--gold-gradient);
   opacity: 0.14;
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='88' height='88' viewBox='0 0 88 88'%3E%3Cg fill='none' stroke='%23000' stroke-width='1.2'%3E%3Crect x='24' y='24' width='40' height='40'/%3E%3Crect x='24' y='24' width='40' height='40' transform='rotate(45 44 44)'/%3E%3Ccircle cx='44' cy='44' r='7'/%3E%3Cpath d='M0 0L24 24M88 0L64 24M0 88L24 64M88 88L64 64M44 0V15M44 73V88M0 44H15M73 44H88'/%3E%3C/g%3E%3C/svg%3E") 0 0 / 88px 88px repeat,
     linear-gradient(to bottom, #000 0%, transparent 100%);

@@ -189,7 +189,10 @@
 .player-range::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 2px;
-  background: linear-gradient(to right, var(--primary) var(--fill), var(--track) var(--fill));
+  /* The played part in the gold gradient (sized to it), the rest in the track's grey */
+  background:
+    linear-gradient(to right, transparent var(--fill), var(--track) var(--fill)),
+    var(--gold-gradient) 0 0 / var(--fill) 100% no-repeat;
 }
 .player-range::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -203,7 +206,7 @@
   transition: opacity 0.15s ease;
 }
 .player-range::-moz-range-track { height: 4px; border-radius: 2px; background: var(--track); }
-.player-range::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--primary); }
+.player-range::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--gold-gradient); }
 .player-range::-moz-range-thumb {
   width: 12px;
   height: 12px;

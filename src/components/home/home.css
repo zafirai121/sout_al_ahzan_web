@@ -172,7 +172,7 @@
   inset-inline-start: 10px;
   padding: 3px 10px;
   border-radius: 999px;
-  background: var(--primary);
+  background: var(--gold-gradient);
   color: #121212;
   font-size: var(--text-xs, 12px);
   font-weight: 700;
@@ -698,14 +698,14 @@ a.home-recent-sub:hover { color: var(--text-bright); text-decoration: underline;
   height: 6px;
   margin: -3px 0 0 -3px;
   border-radius: 50%;
-  background: var(--primary);
+  background: var(--gold-gradient);
   box-shadow: 0 0 6px rgba(246, 224, 115, 0.8);
   opacity: 0;
   animation: more-card-grain 0.8s cubic-bezier(0.15, 0.7, 0.3, 1) both;
 }
 .more-card-burst i:nth-child(3n + 1) { width: 4px; height: 4px; margin: -2px 0 0 -2px; background: #fff6d2; }
 /* Small squares that turn as they fly, like sparks */
-.more-card-burst i:nth-child(3n + 2) { border-radius: 1px; background: #f6e073; }
+.more-card-burst i:nth-child(3n + 2) { border-radius: 1px; background: var(--gold-gradient); }
 @keyframes more-card-pop { from { transform: scale(0.3); } }
 @keyframes more-card-draw { to { stroke-dashoffset: 0; } }
 @keyframes more-card-ring {
@@ -747,7 +747,7 @@ a.home-recent-sub:hover { color: var(--text-bright); text-decoration: underline;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
   transition: width 0.2s ease, background 0.2s ease;
 }
-.more-card-dots i.is-on { width: 20px; background: var(--primary); }
+.more-card-dots i.is-on { width: 20px; background: var(--gold-gradient); }
 /* The arrows between slides, centered vertically on either side, pure bright white on hover */
 .more-card-step {
   position: absolute;
@@ -855,7 +855,7 @@ a.home-recent-sub:hover { color: var(--text-bright); text-decoration: underline;
   padding: 0 12px;
   border-radius: var(--radius-sm);
   border: none;
-  background: var(--primary);
+  background: var(--gold-gradient);
   color: var(--on-primary);
   font-size: var(--text-xs);
   font-weight: 700;
