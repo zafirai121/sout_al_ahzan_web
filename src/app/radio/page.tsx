@@ -204,7 +204,7 @@ function Station({ ids }: { ids: string[] }) {
           {/* The station's reciters together: the first large, the others beside it */}
           <span className={`radio-cover${reciters.length > 1 ? ' is-many' : ''}`} aria-hidden="true">
             {reciters.slice(0, 3).map((r, i) => (
-              <img key={r.id} className={i === 0 ? 'is-main' : `is-side is-side-${i}`} src={thumb(r.image_url || '/cover-placeholder.svg', 320)} alt="" />
+              <img key={r.id} className={i === 0 ? 'is-main' : `is-side is-side-${i}`} src={thumb(r.image_url || '/cover-placeholder.svg', 320)} alt="" width={160} height={160} loading={i === 0 ? 'eager' : 'lazy'} decoding="async" />
             ))}
           </span>
           <div className="reciter-hero-text">

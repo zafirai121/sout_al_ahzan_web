@@ -1,11 +1,9 @@
 import React from 'react';
 import type { Metadata } from 'next';
+import { ownPage } from '@/lib/page_meta';
 import { InfoHero, InfoPage, LegalDoc } from '@/components/info/Info';
 
-export const metadata: Metadata = {
-  title: 'الشروط والأحكام القانونية | صوت الأحزان',
-  description: 'الشروط والأحكام القانونية الخاصة باستخدام منصة صوت الأحزان وحقوق الطبع والنشر.',
-};
+export const metadata: Metadata = ownPage('/legal', 'الشروط والأحكام القانونية | صوت الأحزان', 'الشروط والأحكام القانونية الخاصة باستخدام منصة صوت الأحزان وحقوق الطبع والنشر.');
 
 export default function LegalPage() {
   return (

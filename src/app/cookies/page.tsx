@@ -1,11 +1,9 @@
 import React from 'react';
 import type { Metadata } from 'next';
+import { ownPage } from '@/lib/page_meta';
 import { InfoHero, InfoPage, LegalDoc } from '@/components/info/Info';
 
-export const metadata: Metadata = {
-  title: 'ملفات تعريف الارتباط | صوت الأحزان',
-  description: 'كيف تستخدم منصة صوت الأحزان ملفات تعريف الارتباط (Cookies) لتحسين تجربتك.',
-};
+export const metadata: Metadata = ownPage('/cookies', 'ملفات تعريف الارتباط | صوت الأحزان', 'كيف تستخدم منصة صوت الأحزان ملفات تعريف الارتباط (Cookies) لتحسين تجربتك.');
 
 export default function CookiesPage() {
   return (

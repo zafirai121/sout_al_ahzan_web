@@ -51,7 +51,7 @@ export default function AddToPlaylistModal({ track, onClose }: { track: any, onC
 
         {/* The track being added */}
         <div className="pl-track">
-          {track.imageUrl ? <img src={thumb(track.imageUrl, 96)} alt="" width={48} height={48} /> : <span className="pl-cover is-empty"><ListMusic size={22} /></span>}
+          {track.imageUrl ? <img src={thumb(track.imageUrl, 96)} alt="" width={48} height={48} loading="lazy" decoding="async" /> : <span className="pl-cover is-empty"><ListMusic size={22} /></span>}
           <div className="pl-text">
             <span className="pl-name">{track.title}</span>
             {track.artist ? <span className="pl-sub">{track.artist}</span> : null}

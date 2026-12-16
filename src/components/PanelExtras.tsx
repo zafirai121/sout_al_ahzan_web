@@ -153,7 +153,7 @@ export function PanelAbout({ extras, fallbackImage }: { extras: Extras; fallback
   return (
     <Link href={`/reciter?id=${reciter.id}`} prefetch={false} className="panel-card panel-about">
       <span className="panel-about-photo">
-        <img src={thumb(reciter.image || fallbackImage || '/cover-placeholder.svg', 640)} alt="" loading="lazy" decoding="async" />
+        <img src={thumb(reciter.image || fallbackImage || '/cover-placeholder.svg', 640)} alt="" width={320} height={200} loading="lazy" decoding="async" />
         <span className="panel-about-label">لمحة عن الرادود</span>
       </span>
       <span className="panel-about-body">

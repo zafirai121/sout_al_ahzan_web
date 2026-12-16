@@ -1,11 +1,9 @@
 import React from 'react';
 import type { Metadata } from 'next';
+import { ownPage } from '@/lib/page_meta';
 import { InfoHero, InfoPage, LegalDoc } from '@/components/info/Info';
 
-export const metadata: Metadata = {
-  title: 'سياسة الخصوصية | صوت الأحزان',
-  description: 'سياسة الخصوصية لمنصة صوت الأحزان توضح كيف نقوم بحماية وجمع واستخدام بيانات المستخدمين.',
-};
+export const metadata: Metadata = ownPage('/privacy-policy', 'سياسة الخصوصية | صوت الأحزان', 'سياسة الخصوصية لمنصة صوت الأحزان توضح كيف نقوم بحماية وجمع واستخدام بيانات المستخدمين.');
 
 export default function PrivacyPolicyPage() {
   return (

@@ -1,15 +1,13 @@
 import React from 'react';
 import type { Metadata } from 'next';
+import { ownPage } from '@/lib/page_meta';
 import Link from 'next/link';
 import { AudioLines, Ban, Library, Smartphone } from 'lucide-react';
 import { InfoCard, InfoCta, InfoHero, InfoPage, InfoSection } from '@/components/info/Info';
 import AboutStats from '@/components/info/AboutStats';
 import { librarySize } from '@/lib/library_size';
 
-export const metadata: Metadata = {
-  title: 'من نحن | صوت الأحزان',
-  description: 'تعرف على قصة تأسيس منصة صوت الأحزان ورؤيتنا في نشر الوعي الحسيني وتوفير أفضل تجربة استماع للقصائد واللطميات الحسينية.',
-};
+export const metadata: Metadata = ownPage('/about', 'من نحن | صوت الأحزان', 'تعرف على قصة تأسيس منصة صوت الأحزان ورؤيتنا في نشر الوعي الحسيني وتوفير أفضل تجربة استماع للقصائد واللطميات الحسينية.');
 
 // The library's size, counted when the site is built (lib/library_size.ts),
 // and again in the visitor's browser (AboutStats)

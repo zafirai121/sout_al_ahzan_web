@@ -1,12 +1,10 @@
 import React from 'react';
 import type { Metadata } from 'next';
+import { ownPage } from '@/lib/page_meta';
 import { Cookie, Megaphone, ShieldCheck, Trash2 } from 'lucide-react';
 import { InfoCard, InfoHero, InfoPage } from '@/components/info/Info';
 
-export const metadata: Metadata = {
-  title: 'مركز الخصوصية | صوت الأحزان',
-  description: 'تعرف على كيفية حماية منصة صوت الأحزان لبياناتك الشخصية وتعرف على حقوقك المتعلقة بالخصوصية.',
-};
+export const metadata: Metadata = ownPage('/privacy-center', 'مركز الخصوصية | صوت الأحزان', 'تعرف على كيفية حماية منصة صوت الأحزان لبياناتك الشخصية وتعرف على حقوقك المتعلقة بالخصوصية.');
 
 export default function PrivacyCenterPage() {
   return (

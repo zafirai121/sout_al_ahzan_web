@@ -1,11 +1,9 @@
 import React from 'react';
 import type { Metadata } from 'next';
+import { ownPage } from '@/lib/page_meta';
 import { InfoHero, InfoPage, LegalDoc } from '@/components/info/Info';
 
-export const metadata: Metadata = {
-  title: 'حول الإعلانات | صوت الأحزان',
-  description: 'سياسة منصة صوت الأحزان تجاه الإعلانات: لا توجد إعلانات مفعّلة حالياً، وقد تُضاف مستقبلاً.',
-};
+export const metadata: Metadata = ownPage('/ads', 'حول الإعلانات | صوت الأحزان', 'سياسة منصة صوت الأحزان تجاه الإعلانات: لا توجد إعلانات مفعّلة حالياً، وقد تُضاف مستقبلاً.');
 
 export default function AdsPage() {
   return (

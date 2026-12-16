@@ -117,7 +117,7 @@ export default function TrackEditor({ row, onSaved, onClose }: {
         <div className="rel-body">
           <div className="trk-top">
             <button type="button" className="trk-cover" onClick={() => file.current?.click()} disabled={busy} aria-label="غيّر الغلاف">
-              {form.image_url ? <img src={thumb(form.image_url, 240)} alt="" width={120} height={120} /> : null}
+              {form.image_url ? <img src={thumb(form.image_url, 240)} alt="" width={120} height={120} loading="lazy" decoding="async" /> : null}
               <span className="trk-cover-change"><ImagePlus size={18} />غيّر الغلاف</span>
             </button>
             <input ref={file} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={e => { upload(e.target.files?.[0]); e.target.value = ''; }} />

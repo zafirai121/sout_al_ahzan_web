@@ -53,11 +53,11 @@ function Cover({ tracks, likes, big }: { tracks: Track[]; likes?: boolean; big?:
   if (covers.length >= 4) {
     return (
       <span className="pls-cover is-grid">
-        {covers.slice(0, 4).map(u => <img key={u} src={thumb(u, big ? 240 : 160)} alt="" />)}
+        {covers.slice(0, 4).map(u => <img key={u} src={thumb(u, big ? 240 : 160)} alt="" width={big ? 120 : 80} height={big ? 120 : 80} loading="lazy" decoding="async" />)}
       </span>
     );
   }
-  if (covers.length) return <span className="pls-cover"><img src={thumb(covers[0], big ? 480 : 320)} alt="" /></span>;
+  if (covers.length) return <span className="pls-cover"><img src={thumb(covers[0], big ? 480 : 320)} alt="" width={big ? 240 : 160} height={big ? 240 : 160} loading="lazy" decoding="async" /></span>;
   return <span className="pls-cover is-empty"><ListMusic size={big ? 88 : 56} /></span>;
 }
 

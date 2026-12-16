@@ -1,0 +1,7 @@
+# Cloudflare Pages redirects (copied to out/ by next build). Addresses people
+# guess for the privacy policy and the terms, sent on for good (301).
+# (tests: scripts/site/site_cleanup.test.mjs)
+/privacy /privacy-policy 301
+/privacy/ /privacy-policy 301
+/terms /legal 301
+/terms/ /legal 301

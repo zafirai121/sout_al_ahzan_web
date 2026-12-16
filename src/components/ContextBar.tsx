@@ -61,7 +61,7 @@ export default function ContextBar() {
 
         <h3 className="panel-label">يُشغَّل الآن</h3>
         <button type="button" className="panel-track is-current" onClick={togglePlayPause}>
-          <img src={thumb(currentTrack.imageUrl || '/cover-placeholder.svg', 96)} alt="" width={44} height={44} />
+          <img src={thumb(currentTrack.imageUrl || '/cover-placeholder.svg', 96)} alt="" width={44} height={44} loading="lazy" decoding="async" />
           <span className="panel-track-text">
             <span className="panel-track-title">{currentTrack.title}</span>
             <span className="panel-track-sub">{currentTrack.artist}</span>
@@ -94,7 +94,7 @@ export default function ContextBar() {
       </header>
 
       <Link href={trackHref} prefetch={false} className="panel-cover" tabIndex={-1} aria-hidden="true">
-        <img src={thumb(currentTrack.imageUrl || '/cover-placeholder.svg', 640)} alt="" />
+        <img src={thumb(currentTrack.imageUrl || '/cover-placeholder.svg', 640)} alt="" width={320} height={320} loading="lazy" decoding="async" />
       </Link>
 
       <div className="panel-now">

@@ -5,7 +5,7 @@ import { Mail, Mic } from 'lucide-react';
 import { InfoCard, InfoHero, InfoPage, MessageForm } from '@/components/info/Info';
 
 const SOCIAL = [
-  ['إنستغرام', 'https://www.instagram.com/sout_alahzan?igsh=MTJvaXh4bnY3a2xrdQ=='],
+  ['إنستغرام', 'https://www.instagram.com/sout_alahzan/'],
   ['تيليغرام', 'https://t.me/Zafir1199'],
   ['فيسبوك', 'https://www.facebook.com/share/1D1sfZV93E/'],
 ] as const;

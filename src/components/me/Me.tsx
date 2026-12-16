@@ -35,7 +35,7 @@ export function MeHead({ user, title, line, children }: {
       <span className="info-hero-ornament" aria-hidden="true" />
       <span className={`me-avatar${user ? '' : ' is-visitor'}`} aria-hidden="true">
         {avatar
-          ? <img src={avatar} alt="" referrerPolicy="no-referrer" />
+          ? <img src={avatar} alt="" referrerPolicy="no-referrer" width={104} height={104} decoding="async" />
           : initial || <UserRound size={52} strokeWidth={1.6} />}
       </span>
       <div className="me-head-text">

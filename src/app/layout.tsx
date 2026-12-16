@@ -5,15 +5,14 @@ import React from "react";
 import ClientLayout from "@/components/ClientLayout";
 import { COVER_FALLBACK_SCRIPT } from "@/utils/image";
 import { AUTH_RETURN } from "@/lib/auth_return";
+import { phoneRedirectScript } from "@/lib/phone_redirect";
+import { SHARE_IMAGE } from "@/lib/page_meta";
 
 // The Android app's faces, self-hosted by next/font (no request to Google from
 // visitors), used where the app uses them: Rubik for everything, titles too;
 // Amiri Quran for words read (the app's reading screen; here a track's words)
 const rubik = Rubik({ subsets: ["arabic", "latin"], variable: "--font-rubik", display: "swap" });
 const amiriQuran = Amiri_Quran({ subsets: ["arabic"], weight: "400", variable: "--font-reading", display: "swap" });
-
-// The picture shown with a shared link (public/og-image.png, 1200 × 630)
-const SHARE_IMAGE = { url: 'https://web.soutalahzan.com/og-image.png', width: 1200, height: 630, alt: 'صوت الأحزان' };
 
 export const metadata: Metadata = {
   title: "صوت الأحزان | Sout Al Ahzan",
@@ -70,28 +69,9 @@ export default function RootLayout({
   return (
     <html lang="ar" dir="rtl" className={`${rubik.variable} ${amiriQuran.variable}`}>
       <head>
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `
-              var isBot = /bot|crawl|spider|slurp|Google-InspectionTool|Lighthouse/i.test(navigator.userAgent);
-              // Back from Google, Facebook or an e-mail link: the session is in this
-              // address's #part, read by this page (lib/auth_return.ts); sent on, it would be lost
-              var authReturn = /${AUTH_RETURN.source}/.test(location.hash);
-              // Phones go to the web app, those who came from a search result too: to the
-              // same track, reciter or search they chose, so what they find is what the
-              // search engine showed them (search engines themselves still read this page)
-              if (!isBot && !authReturn && (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth <= 768)) {
-                // Carry shared links over: the app opens that track / reciter / search
-                var app = 'https://zafirai121.github.io/sawt-alahzan-app/';
-                var q = new URLSearchParams(location.search), id = q.get('id'), p = location.pathname;
-                if (id && /^\\d+$/.test(id) && p.indexOf('/track') === 0) app += '?track=' + id;
-                else if (id && /^\\d+$/.test(id) && p.indexOf('/reciter') === 0) app += '?reciter=' + id;
-                else if (p.indexOf('/search') === 0 && q.get('q')) app += '?q=' + encodeURIComponent(q.get('q'));
-                window.location.replace(app);
-              }
-            `,
-          }}
-        />
+        {/* Phones go to the web app from the pages people listen on only: the
+            policies, the terms, «اتصل بنا» and the rest stay (lib/phone_redirect.ts) */}
+        <script dangerouslySetInnerHTML={{ __html: phoneRedirectScript(AUTH_RETURN) }} />
         <script dangerouslySetInnerHTML={{ __html: COVER_FALLBACK_SCRIPT }} />
         {/* The browser's offer to install the site comes once, often before the
             top bar is drawn: kept here for its «تثبيت التطبيق» */}

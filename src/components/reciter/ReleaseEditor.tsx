@@ -157,7 +157,7 @@ export default function ReleaseEditor({ reciterId, entries, albums, first, setti
                 </button>
               ))}
               {chosenCover && !pictures.includes(chosenCover) ? (
-                <span className="rel-cover is-chosen"><img src={thumb(chosenCover, 160)} alt="الغلاف الحالي" width={80} height={80} /></span>
+                <span className="rel-cover is-chosen"><img src={thumb(chosenCover, 160)} alt="الغلاف الحالي" width={80} height={80} loading="lazy" decoding="async" /></span>
               ) : null}
               <button type="button" className="rel-cover rel-cover--add" onClick={() => file.current?.click()} disabled={busy}>
                 <ImagePlus size={22} />

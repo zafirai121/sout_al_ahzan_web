@@ -102,7 +102,7 @@ export default function ReciterEditor({ reciter, entries, onPhoto, onClose }: {
             <h3 id="rec-photo">صورة {reciter.name}</h3>
             <div className="rel-covers">
               {reciter.image_url && !pictures.includes(reciter.image_url) ? (
-                <span className="rel-cover rel-cover--round is-chosen"><img src={thumb(reciter.image_url, 160)} alt="الصورة الحالية" width={80} height={80} /></span>
+                <span className="rel-cover rel-cover--round is-chosen"><img src={thumb(reciter.image_url, 160)} alt="الصورة الحالية" width={80} height={80} loading="lazy" decoding="async" /></span>
               ) : null}
               {pictures.map(url => (
                 <button

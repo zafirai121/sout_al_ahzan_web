@@ -59,7 +59,7 @@ export default function TopBar() {
         <Link href="/" aria-label="صوت الأحزان: الرئيسية">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '40px', height: '40px', cursor: 'pointer' }} title="صوت الأحزان">
             <svg width="36" height="36" viewBox="0 0 100 100" aria-hidden="true">
-              <text x="50" y="80" fontSize="90" fontWeight="900" fontStyle="italic" fontFamily="Arial, Impact, sans-serif" fill="#F05B28" textAnchor="middle">S</text>
+              <text x="50" y="80" fontSize="90" fontWeight="900" fontStyle="italic" fontFamily="Arial, Impact, sans-serif" fill="#FBBF24" textAnchor="middle">S</text>
             </svg>
           </div>
         </Link>

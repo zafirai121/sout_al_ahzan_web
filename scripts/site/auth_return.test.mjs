@@ -28,9 +28,9 @@ test('onlyANewPasswordLinkAsksForANewPassword', () => {
 
 test('thePageSendsAReturnToThisPageNotToThePhoneApp', () => {
   // The <head> script that sends phones to the web app leaves a return here
+  // (lib/phone_redirect.ts; what it does: phone_redirect.test.mjs)
   const layout = readFileSync(new URL('../../src/app/layout.tsx', import.meta.url), 'utf8');
-  assert.match(layout, /AUTH_RETURN\.source/);
-  assert.match(layout, /!isBot && !authReturn &&/);
+  assert.match(layout, /phoneRedirectScript\(AUTH_RETURN\)/);
   assert.ok(new RegExp(AUTH_RETURN.source).test(SESSION));
 });
 
