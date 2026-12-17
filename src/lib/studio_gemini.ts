@@ -20,9 +20,9 @@ export type GeminiCalls = {
   wait: (ms: number) => Promise<void>;
 };
 
-/** While Gemini works on it, the track is asked about this often, for so long at most */
+/** While Gemini works on it, the track is asked about this often, for so long at most (an hour's track takes longer) */
 export const POLL_MS = 5000;
-export const POLL_FOR_MS = 6 * 60 * 1000;
+export const POLL_FOR_MS = 10 * 60 * 1000;
 
 /**
  * Gemini's timing of [text] for track [id]; [newText]: the words are not the
@@ -75,7 +75,7 @@ export const GEMINI_SAID: Record<GeminiError, string> = {
   busy: 'Gemini مشغول الآن. حاول بعد دقيقة.',
   failed: 'لم يستطع Gemini توقيت هذه الكلمات على صوت المقطع. تأكد أنها كلمات هذا المقطع نفسه، أو وقّتها يدوياً.',
   kept: 'لم ينجح Gemini هذه المرة، وبقي التوقيت السابق كما هو. حاول بعد قليل أو وقّتها يدوياً.',
-  'too-long': 'هذا المقطع أطول من ٣٠ دقيقة، ولا يوقّته Gemini. وقّته يدوياً.',
+  'too-long': 'هذا المقطع أطول من ساعة، ولا يوقّته Gemini. وقّته يدوياً.',
   session: 'انتهت جلسة الدخول. سجّل الدخول من جديد ثم حاول.',
   words: 'تعذّر حفظ الكلمات قبل إرسالها إلى Gemini. تحقق من الاتصال وحاول مجدداً.',
   slow: 'ما زال Gemini يعمل على هذا المقطع. افتحه بعد بضع دقائق لترى النتيجة.',

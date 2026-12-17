@@ -29,8 +29,11 @@ export const DEFAULT_THINKING = '';
 
 /** Longest track timed on request (scripts/batch_lyrics.py has its own) */
 export const MAX_SECONDS = 30 * 60;
-/** A track with no known duration: the largest file, about 30 minutes at 160 kbps */
+/** …when the admin asks (the studio, /studio): a long majlis too */
+export const ADMIN_MAX_SECONDS = 60 * 60;
+/** A track with no known duration: the largest file, about 30 minutes at 160 kbps (the admin's: about an hour) */
 export const MAX_BYTES_UNKNOWN_DURATION = 40 * 1024 * 1024;
+export const ADMIN_MAX_BYTES_UNKNOWN_DURATION = 80 * 1024 * 1024;
 /** Tracks timed on request in 24 hours: by one account, and by everyone together */
 export const PER_DAY = { account: 5, site: 100 };
 /** A track left "processing" longer than this (its request died half way) may be taken again */
@@ -263,10 +266,10 @@ export function audioMime(name, storedType) {
   return AUDIO_TYPES[ext] || 'audio/mpeg';
 }
 
-/** Whether a track this long (seconds, or bytes when its duration is unknown) is timed on request */
-export function tooLong(seconds, bytes) {
-  if (seconds) return seconds > MAX_SECONDS;
-  return bytes > MAX_BYTES_UNKNOWN_DURATION;
+/** Whether a track this long (seconds, or bytes when its duration is unknown) is too long to time on request; [admin]: asked by the admin */
+export function tooLong(seconds, bytes, admin = false) {
+  if (seconds) return seconds > (admin ? ADMIN_MAX_SECONDS : MAX_SECONDS);
+  return bytes > (admin ? ADMIN_MAX_BYTES_UNKNOWN_DURATION : MAX_BYTES_UNKNOWN_DURATION);
 }
 
 // Each request on its way to Gemini leaves an empty key in the bucket, named

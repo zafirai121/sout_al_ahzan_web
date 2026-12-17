@@ -857,14 +857,18 @@
 
 .studio-time-ways {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
+/* Side by side when they fit; on a narrow screen or a large font, one under the other, never broken */
 .studio-time-ways .studio-btn {
-  flex: 1;
+  flex: 1 1 auto;
   justify-content: center;
   min-height: 48px;
-  font-size: var(--text-base);
+  padding: 9px 12px;
+  font-size: var(--text-lg);
+  white-space: nowrap;
 }
 
 .studio-note .studio-time-ways {

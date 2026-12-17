@@ -19,7 +19,7 @@
 //      same track's GET says 'processing'. Words are never written from the
 //      audio: a track with none written is refused (422 { error: 'no text' }).
 //      401 not signed in · 403 guest · 404 no such track · 413 longer than 30
-//      minutes · 429 { limit: 'account' | 'site' } today's requests used up ·
+//      minutes (60 when the admin asks) · 429 { limit: 'account' | 'site' } today's requests used up ·
 //      503 { status: 'none' } Gemini busy, try again later.
 //
 // POST /api/lyrics { "id": 123, "forceResync": true }   the admin only (403 for
@@ -129,7 +129,7 @@ export async function onRequestPost({ request, env }) {
   const source = audioSource(row.file_url);
   if (!source) return json({ error: 'unsupported file' }, 422);
   const seconds = durationSeconds(row.duration);
-  if (seconds && tooLong(seconds, 0)) return json({ error: 'track too long' }, 413);
+  if (seconds && tooLong(seconds, 0, caller.isAdmin)) return json({ error: 'track too long' }, 413);
 
   // So many a day, per account and for the whole site; the site's owner has no limit
   if (!caller.isAdmin) {
@@ -161,7 +161,7 @@ export async function onRequestPost({ request, env }) {
     });
   try {
     const audio = await openAudio(env, source);
-    if (!seconds && tooLong(null, audio.size)) {
+    if (!seconds && tooLong(null, audio.size, caller.isAdmin)) {
       audio.cancel();
       await release({ lyrics_status: 'none' });
       return json({ error: 'track too long' }, 413);

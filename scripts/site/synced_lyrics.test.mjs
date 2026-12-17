@@ -91,6 +91,12 @@ test('onlyOurOwnFilesAreRead', () => {
   assert.equal(tooLong(30 * 60, 0), false);
   assert.equal(tooLong(30 * 60 + 1, 0), true);
   assert.equal(tooLong(null, 50 * 1024 * 1024), true);
+  // The admin (the studio): up to an hour
+  assert.equal(tooLong(33 * 60 + 15, 0, true), false);
+  assert.equal(tooLong(60 * 60, 0, true), false);
+  assert.equal(tooLong(60 * 60 + 1, 0, true), true);
+  assert.equal(tooLong(null, 50 * 1024 * 1024, true), false);
+  assert.equal(tooLong(null, 81 * 1024 * 1024, true), true);
 });
 
 test('theRequestGivesTheNumberedLinesAndAsksForNumbersOnly', () => {

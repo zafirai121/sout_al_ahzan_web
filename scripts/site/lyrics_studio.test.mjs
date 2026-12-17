@@ -342,6 +342,34 @@ test('theStudiosGeminiGoesThroughTheSitesOwnFunctions', async () => {
   assert.equal(d.calls.some((c) => c.method === 'PATCH'), false);
 });
 
+test('theAdminMayHaveATrackOfUpToAnHourTimed', async () => {
+  const R2 = { get: async () => null, put: async () => {}, list: async () => ({ objects: [] }) };
+  const ask = (caller, duration) => {
+    const d = library({ caller });
+    d.track.duration = duration;
+    const res = lyricsApi.onRequestPost({
+      env: { SUPABASE_SERVICE_ROLE_KEY: 's', GEMINI_API_KEY: 'k', R2 },
+      request: new Request('https://x/api/lyrics', { method: 'POST', headers: { authorization: 'Bearer t' }, body: JSON.stringify({ id: 1 }) }),
+    });
+    return { d, res };
+  };
+  // «اشكروها»: 33:15. A listener is refused before anything is taken
+  let { d, res } = ask({ id: 'u1' }, '33:15');
+  assert.equal((await res).status, 413);
+  assert.equal(d.calls.some((c) => c.method === 'PATCH'), false);
+  // The admin's goes on to Gemini (the file, missing here, is where it stops)
+  ({ d, res } = ask(ADMIN, '33:15'));
+  assert.equal((await res).status, 200);
+  assert.ok(d.calls.some((c) => c.method === 'PATCH' && c.body?.lyrics_status === 'processing'));
+  // Over an hour: not even the admin's
+  ({ d, res } = ask(ADMIN, '1:00:01'));
+  assert.equal((await res).status, 413);
+  assert.equal(d.calls.some((c) => c.method === 'PATCH'), false);
+  // The studio says so, and waits long enough for an hour's track
+  assert.equal(GEMINI_SAID['too-long'], 'هذا المقطع أطول من ساعة، ولا يوقّته Gemini. وقّته يدوياً.');
+  assert.equal(POLL_FOR_MS, 10 * 60 * 1000);
+});
+
 test('theStudioOffersGeminiAndTimingByHand', () => {
   const page = read('src/app/studio/page.tsx');
   // Through the site's own calls
@@ -359,6 +387,10 @@ test('theStudioOffersGeminiAndTimingByHand', () => {
   assert.match(page, /if \(changed === was \|\| busy\.current\) return;/);
   // In review a line tapped as it starts moves there, no further than its neighbours
   assert.match(page, /apply\(nudge\(current\.current, i, when - s\.time\), when\)/);
+  // Its two buttons never break their words: one under the other when they do not fit
+  const css = read('src/app/studio/studio.css');
+  assert.match(css, /\.studio-time-ways \{[^}]*flex-wrap: wrap;/);
+  assert.match(css, /\.studio-time-ways \.studio-btn \{[^}]*white-space: nowrap;/);
   // The gold is the gradient, never flat
   assert.doesNotMatch(read('src/app/studio/studio.css'), /#e9c45f|#d9b546|#c9a227|#d4af37/i);
 });
