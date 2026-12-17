@@ -1,12 +1,15 @@
-// What the lyrics view asks /api/lyrics (functions/api/lyrics.js), and which
-// line is being sung at a moment of the track.
+// What the lyrics view asks /api/lyrics (functions/api/lyrics.js): a track's
+// written words, timed line by line with its audio; and which line is being
+// sung at a moment of the track.
 // (tests: scripts/site/synced_lyrics.test.mjs)
 
 export type LyricLine = { time: number; text: string };
 
+// text: the words written for the track ('' when nobody wrote any: then there
+// is nothing to show, and nothing is asked)
 export type LyricsState =
   | { status: 'done'; lines: LyricLine[] }
-  | { status: 'processing' }
+  | { status: 'processing'; text: string }
   | { status: 'none' | 'failed'; text: string }
   /** Can't be had now: not signed in, guest, today's limit, too long, busy, unavailable */
   | { status: 'blocked'; reason: BlockedReason; text: string };
@@ -47,19 +50,20 @@ export async function readLyrics(trackId: string): Promise<LyricsState> {
   try {
     const res = await fetch(`/api/lyrics?id=${encodeURIComponent(trackId)}`, { cache: 'no-store' });
     const body = await res.json().catch(() => ({}));
-    if (res.status === 202) return { status: 'processing' };
+    const text = typeof body.text === 'string' ? body.text : '';
+    if (res.status === 202) return { status: 'processing', text };
     if (!res.ok) return { status: 'blocked', reason: 'unavailable', text: '' };
     if (body.status === 'done') {
       const lines = asLines(body.lines);
       if (lines.length) return { status: 'done', lines };
     }
-    return { status: body.status === 'failed' ? 'failed' : 'none', text: typeof body.text === 'string' ? body.text : '' };
+    return { status: body.status === 'failed' ? 'failed' : 'none', text };
   } catch {
     return { status: 'blocked', reason: 'busy', text: '' };
   }
 }
 
-/** Asks for a track's lyrics to be written now; the answer comes when they are (a minute or so) */
+/** Asks for a track's written words to be timed now; the answer comes when they are (a minute or so) */
 export async function requestLyrics(trackId: string, accessToken: string, text = ''): Promise<LyricsState> {
   try {
     const res = await fetch('/api/lyrics', {
@@ -68,7 +72,9 @@ export async function requestLyrics(trackId: string, accessToken: string, text =
       body: JSON.stringify({ id: Number(trackId) }),
     });
     const body = await res.json().catch(() => ({}));
-    if (res.status === 202) return { status: 'processing' };
+    if (res.status === 202) return { status: 'processing', text };
+    // Nobody wrote its words (they may have been taken away meanwhile)
+    if (res.status === 422 && body.error === 'no text') return { status: 'none', text: '' };
     if (res.ok && body.status === 'done') {
       const lines = asLines(body.lines);
       if (lines.length) return { status: 'done', lines };
@@ -83,18 +89,18 @@ export async function requestLyrics(trackId: string, accessToken: string, text =
                 : 'unavailable';
     return { status: 'blocked', reason, text };
   } catch {
-    // The connection dropped: it may still be written; the view asks again
-    return { status: 'processing' };
+    // The connection dropped: it may still be timed; the view asks again
+    return { status: 'processing', text };
   }
 }
 
 /** What the listener is told when the lines can't be had now */
 export const BLOCKED_SAID: Record<BlockedReason, string> = {
-  'sign-in': 'الكلمات المتزامنة لهذا المقطع غير جاهزة بعد. سجّل الدخول لتطلبها، وتُحفظ لكل المستمعين.',
-  guest: 'الكلمات المتزامنة لهذا المقطع غير جاهزة بعد. أنشئ حساباً لتطلبها، وتُحفظ لكل المستمعين.',
-  'limit-account': 'طلبت كلمات ٥ مقاطع اليوم، وهو الحد اليومي. جرّب غداً.',
-  'limit-site': 'بلغ الموقع حد طلبات الكلمات لهذا اليوم. جرّب غداً.',
-  'too-long': 'هذا المقطع أطول من ٣٠ دقيقة، وتُجهَّز كلمات المقاطع الطويلة لاحقاً.',
-  busy: 'خدمة الكلمات مشغولة الآن. حاول بعد قليل.',
+  'sign-in': 'لم تُزامَن هذه الكلمات مع الصوت بعد. سجّل الدخول لمزامنتها، وتُحفظ لكل المستمعين.',
+  guest: 'لم تُزامَن هذه الكلمات مع الصوت بعد. أنشئ حساباً لمزامنتها، وتُحفظ لكل المستمعين.',
+  'limit-account': 'زامنت كلمات ٥ مقاطع اليوم، وهو الحد اليومي. جرّب غداً.',
+  'limit-site': 'بلغ الموقع حد مزامنة الكلمات لهذا اليوم. جرّب غداً.',
+  'too-long': 'هذا المقطع أطول من ٣٠ دقيقة، وتُزامَن كلمات المقاطع الطويلة لاحقاً.',
+  busy: 'خدمة المزامنة مشغولة الآن. حاول بعد قليل.',
   unavailable: 'الكلمات المتزامنة غير متاحة حالياً.',
 };

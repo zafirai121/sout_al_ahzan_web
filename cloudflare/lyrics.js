@@ -1,6 +1,12 @@
-// Synced lyrics: the reciter's words, line by line, each with the second it
-// starts at, written by Gemini from the track's audio (functions/api/lyrics.js;
-// scripts/batch_lyrics.py asks the same with the same words).
+// Synced lyrics: a track's words as a person wrote them (its `lyrics`), each
+// line with the second the reciter starts it. Gemini hears the track and is
+// given the written lines by number; it answers with numbers and times only,
+// never a word, so the words shown are always the ones written
+// (functions/api/lyrics.js; scripts/batch_lyrics.py asks the same with the
+// same words).
+//
+// Words written by Gemini from the audio alone were tried first and dropped:
+// over chest-beating and Iraqi dialect it made up whole lines.
 //
 // Gemini is called over its REST API, not the @google/genai package: in a
 // Worker that package reads the whole file into memory before uploading it,
@@ -11,40 +17,100 @@ import { SUPABASE_URL } from './seo.js';
 
 export const GEMINI_BASE = 'https://generativelanguage.googleapis.com';
 // gemini-2.5-flash is no longer offered to new keys (Google, December 2026).
-// Tried on the library's tracks: 3.5 Flash writes the words best (about 45 s
-// for 4 minutes of audio); 3.5 Flash-Lite answers in 10 s with more mistakes
+// Tried on the library's tracks: 3.5 Flash heard them best (about 45 s for 4
+// minutes of audio); 3.5 Flash-Lite answers in 10 s with more mistakes
 export const DEFAULT_MODEL = 'gemini-3.5-flash';
 /**
  * How much 3.x models think first (GEMINI_THINKING: MINIMAL, LOW, MEDIUM,
- * HIGH). Unset: the model's own choice, which wrote the words best and no
- * slower than MINIMAL when tried
+ * HIGH). Unset: the model's own choice, which heard them best and no slower
+ * than MINIMAL when tried
  */
 export const DEFAULT_THINKING = '';
 
-/** Longest track written on request (scripts/batch_lyrics.py has its own) */
+/** Longest track timed on request (scripts/batch_lyrics.py has its own) */
 export const MAX_SECONDS = 30 * 60;
 /** A track with no known duration: the largest file, about 30 minutes at 160 kbps */
 export const MAX_BYTES_UNKNOWN_DURATION = 40 * 1024 * 1024;
-/** Tracks written on request in 24 hours: by one account, and by everyone together */
+/** Tracks timed on request in 24 hours: by one account, and by everyone together */
 export const PER_DAY = { account: 5, site: 100 };
 /** A track left "processing" longer than this (its request died half way) may be taken again */
 export const STALE_LOCK_MS = 15 * 60 * 1000;
 
 const MAX_LINES = 1500;
-const MAX_LINE_LENGTH = 300;
+/** Written lines given to Gemini at most (a poem has far fewer) */
+const MAX_UNITS = 600;
+/** A written line longer than this (a paragraph with no line breaks) is cut between words */
+const MAX_UNIT_LENGTH = 300;
+const CUT_LENGTH = 120;
 const DAY = 24 * 60 * 60 * 1000;
 
-// What Gemini is asked (scripts/batch_lyrics.py sends the very same text)
-export const PROMPT = `You are transcribing an Arabic Shia elegy (latmiya, qasida or nai) sung or recited by a reciter (radood).
-Write down only the words the reciter sings or recites, line by line, with the moment each line starts.
+// Where a written poem breaks into the lines sung one at a time: its own line
+// breaks, and the marks put between the halves of a verse (asterisks, a tab,
+// three spaces or more). scripts/batch_lyrics.py splits with the same pattern.
+export const UNIT_BREAKS = String.raw`\r\n|\r|\n|\t| {3,}|\s*\*+\s*`;
+const HAS_WORD = /[\p{L}\p{N}]/u;
+
+/**
+ * The lines of a written poem, as Gemini is given them and as they are shown:
+ * each as written, its spaces made single; lines with no word dropped; a long
+ * paragraph cut between words.
+ */
+export function lyricUnits(text) {
+  if (typeof text !== 'string') return [];
+  const units = [];
+  for (const piece of text.split(new RegExp(UNIT_BREAKS))) {
+    const unit = (piece ?? '').replace(/\s+/g, ' ').trim();
+    if (!HAS_WORD.test(unit)) continue;
+    if (unit.length <= MAX_UNIT_LENGTH) units.push(unit);
+    else {
+      let part = '';
+      for (const word of unit.split(' ')) {
+        if (part && part.length + 1 + word.length > CUT_LENGTH) {
+          units.push(part);
+          part = word;
+        } else {
+          part = part ? `${part} ${word}` : word;
+        }
+      }
+      if (part) units.push(part);
+    }
+    if (units.length >= MAX_UNITS) return units.slice(0, MAX_UNITS);
+  }
+  return units;
+}
+
+/** A short mark of the written lines: a failure is kept for these words only */
+export function textKey(units) {
+  let h = 0x811c9dc5;
+  for (const ch of units.join('\n')) {
+    h ^= ch.codePointAt(0);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+
+/** Whether timed lines still show the words written now (each is one of its lines) */
+export function linesMatch(lines, units) {
+  const written = new Set(units);
+  return Array.isArray(lines) && lines.length > 0 && lines.every((l) => written.has(l?.text));
+}
+
+// What Gemini is asked; the numbered lines follow it (scripts/batch_lyrics.py
+// sends the very same text)
+export const PROMPT = `You are timing the lyrics of an Arabic Shia elegy (latmiya, qasida or nai) sung or recited by a reciter (radood).
+After these rules come the poem's lines exactly as a person wrote them, one per row, each after its number. Listen to the audio and say when the reciter starts singing each line.
 
 Rules:
-- Only the reciter's voice. Skip music-only intros and endings, the sound of chest-beating (latm), the crowd's responses and chants, applause, silence, and anything said that is not part of the poem.
-- One entry per verse or half-verse, as it is sung. When a line or a chorus is sung again, write it again at the time it is sung again.
+- Answer with line numbers and times only. Never write, correct or add words.
+- Give a line each time it is sung: when a line or a chorus is sung again, give its number again at the time it is sung again.
 - "time" is when the reciter starts that line, as MM:SS from the start of the audio (H:MM:SS after the first hour). Times only grow.
-- "text" in Arabic script, exactly as pronounced: Iraqi dialect in its usual Iraqi spelling when it is sung in dialect, correct Modern Standard Arabic spelling when it is sung in fusha. No diacritics unless a word would be misread without them. No translation, no transliteration, no notes.
-- When a word is unclear, write your best guess; never invent lines that are not sung.
-- If there are no sung or recited words at all, return an empty array.`;
+- Lines the reciter does not sing are left out. Music, chest-beating (latm), the crowd's chants and applause are not lines.
+- If none of the lines is sung, return an empty array.
+
+The lines:`;
+
+/** The whole question for these written lines */
+export const promptFor = (units) => `${PROMPT}\n${units.map((unit, i) => `${i + 1}. ${unit}`).join('\n')}`;
 
 // The answer's shape: Gemini must answer with exactly this
 export const RESPONSE_SCHEMA = {
@@ -53,29 +119,29 @@ export const RESPONSE_SCHEMA = {
     type: 'OBJECT',
     properties: {
       time: { type: 'STRING', description: 'When the reciter starts this line, MM:SS (H:MM:SS after an hour)' },
-      text: { type: 'STRING', description: 'The line in Arabic script, as sung' },
+      line: { type: 'INTEGER', description: "The line's number in the list given" },
     },
-    required: ['time', 'text'],
-    propertyOrdering: ['time', 'text'],
+    required: ['time', 'line'],
+    propertyOrdering: ['time', 'line'],
   },
 };
 
 const THINKING_LEVELS = new Set(['MINIMAL', 'LOW', 'MEDIUM', 'HIGH']);
 
-/** The request for one file already uploaded to Gemini */
-export function generateRequest(model, fileUri, mimeType, thinkingLevel = DEFAULT_THINKING) {
+/** The request for one file already uploaded to Gemini, with the lines written for it */
+export function generateRequest(model, fileUri, mimeType, units, thinkingLevel = DEFAULT_THINKING) {
   const generationConfig = {
-    temperature: 0.2,
+    temperature: 0,
     maxOutputTokens: 32768,
     responseMimeType: 'application/json',
     responseSchema: RESPONSE_SCHEMA,
   };
-  // 2.5 Flash thinks by default, and wrote no better for it; 3.x is given a
+  // 2.5 Flash thinks by default, and heard no better for it; 3.x is given a
   // level only when one is set (it refuses a budget)
   if (/^gemini-2\.5-flash/.test(model)) generationConfig.thinkingConfig = { thinkingBudget: 0 };
   else if (/^gemini-3/.test(model) && THINKING_LEVELS.has(thinkingLevel)) generationConfig.thinkingConfig = { thinkingLevel };
   return {
-    contents: [{ role: 'user', parts: [{ fileData: { mimeType, fileUri } }, { text: PROMPT }] }],
+    contents: [{ role: 'user', parts: [{ fileData: { mimeType, fileUri } }, { text: promptFor(units) }] }],
     generationConfig,
   };
 }
@@ -100,28 +166,31 @@ export function durationSeconds(duration) {
 }
 
 /**
- * Gemini's answer made safe to keep and show: each line with its time in
- * seconds (to a tenth), its text trimmed to one line; lines with no time or no
- * words, or past the end of the track, dropped; in the order they are sung.
+ * Gemini's answer as lines to keep and show: each number given replaced by
+ * the written line it names, with its time in seconds (to a tenth); entries
+ * with no time, a number not in the list, or past the end of the track,
+ * dropped; in the order they are sung.
  */
-export function cleanLines(raw, duration = null) {
-  if (!Array.isArray(raw)) return [];
+export function cleanLines(raw, units, duration = null) {
+  if (!Array.isArray(raw) || !Array.isArray(units)) return [];
   const lines = [];
+  const seen = new Set();
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
     const time = parseClock(item.time);
-    const text = typeof item.text === 'string' ? item.text.replace(/\s+/g, ' ').trim().slice(0, MAX_LINE_LENGTH) : '';
-    if (time === null || !text) continue;
+    const n = typeof item.line === 'number' || typeof item.line === 'string' ? Number(item.line) : NaN;
+    if (time === null || !Number.isInteger(n) || n < 1 || n > units.length) continue;
     if (duration && time > duration + 2) continue;
-    lines.push({ time: Math.round(time * 10) / 10, text });
+    const at = Math.round(time * 10) / 10;
+    // The same line at the same moment said twice is one
+    if (seen.has(`${at}:${n}`)) continue;
+    seen.add(`${at}:${n}`);
+    lines.push({ time: at, text: units[n - 1] });
   }
   // Stable: lines given the same second stay in the order they were sung
   lines.sort((a, b) => a.time - b.time);
   return lines.slice(0, MAX_LINES);
 }
-
-/** The lines as plain text, for the track's own `lyrics` when it has none */
-export const linesToText = (lines) => lines.map((l) => l.text).join('\n');
 
 // Where a track's file is: in the bucket behind soutalahzan.com (read through
 // the R2 binding), or in Supabase's public storage. Any other address is not
@@ -156,7 +225,7 @@ export function audioMime(name, storedType) {
   return AUDIO_TYPES[ext] || 'audio/mpeg';
 }
 
-/** Whether a track this long (seconds, or bytes when its duration is unknown) is written on request */
+/** Whether a track this long (seconds, or bytes when its duration is unknown) is timed on request */
 export function tooLong(seconds, bytes) {
   if (seconds) return seconds > MAX_SECONDS;
   return bytes > MAX_BYTES_UNKNOWN_DURATION;
@@ -168,7 +237,7 @@ export function tooLong(seconds, bytes) {
 const accountPrefix = (uid) => `lyrics/requests/${uid}/`;
 const SITE_PREFIX = 'lyrics/all/';
 
-/** 'account' or 'site' when that many tracks were written on request in the last 24 hours; else null */
+/** 'account' or 'site' when that many tracks were timed on request in the last 24 hours; else null */
 export async function overLyricsLimit(r2, uid, now = Date.now()) {
   const full = async (prefix, most) => {
     const listed = await r2.list({ prefix, startAfter: `${prefix}${now - DAY}`, limit: most });
@@ -204,13 +273,15 @@ const BUSY_PAUSES = [5000, 15000];
 const REFUSED = new Set(['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII', 'LANGUAGE', 'OTHER', 'MAX_TOKENS', 'MALFORMED_FUNCTION_CALL']);
 
 /**
- * Sends the audio to Gemini and returns its lines as it gave them (cleanLines
- * makes them safe). The audio is streamed (body, of [size] bytes) into a
- * resumable upload; the uploaded copy is deleted from Google's servers in
- * every case once it has been read.
+ * Sends the audio to Gemini with the written lines ([units]) and returns its
+ * answer as it gave it, numbers and times (cleanLines turns them into lines).
+ * The audio is streamed (body, of [size] bytes) into a resumable upload; the
+ * uploaded copy is deleted from Google's servers in every case once it has
+ * been read.
  */
-export async function transcribe({ apiKey, model = DEFAULT_MODEL, thinkingLevel = DEFAULT_THINKING, body, size, mimeType, name, fetchImpl = fetch, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+export async function alignLyrics({ apiKey, model = DEFAULT_MODEL, thinkingLevel = DEFAULT_THINKING, units, body, size, mimeType, name, fetchImpl = fetch, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   if (!/^[a-z0-9][a-z0-9.-]{0,80}$/.test(model)) throw new LyricsError('bad model name');
+  if (!Array.isArray(units) || !units.length) throw new LyricsError('no written lines');
   const key = { 'x-goog-api-key': apiKey };
   const call = async (url, init) => {
     try {
@@ -259,12 +330,12 @@ export async function transcribe({ apiKey, model = DEFAULT_MODEL, thinkingLevel 
     if (file.state === 'FAILED') throw new LyricsError('Gemini could not read the file');
     if (file.state === 'PROCESSING') throw new LyricsError('file still processing', { retry: true });
 
-    // 4. The words. Gemini is often busy for a moment (503, 429): the file is
+    // 4. The times. Gemini is often busy for a moment (503, 429): the file is
     // already there, so it is asked twice more, after 5 and 15 seconds
     const ask = () => call(`${GEMINI_BASE}/v1beta/models/${model}:generateContent`, {
       method: 'POST',
       headers: { ...key, 'content-type': 'application/json' },
-      body: JSON.stringify(generateRequest(model, file.uri, file.mimeType || mimeType, thinkingLevel)),
+      body: JSON.stringify(generateRequest(model, file.uri, file.mimeType || mimeType, units, thinkingLevel)),
     });
     let res = await ask();
     for (const pause of BUSY_PAUSES) {

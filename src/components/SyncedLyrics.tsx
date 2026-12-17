@@ -4,10 +4,12 @@
 // button opens and closes them): the line being sung lit in gold, a little
 // larger, and kept in the middle; a click on any line plays from it.
 //
-// They are read from /api/lyrics (functions/api/lyrics.js). A track that has
-// none yet is written for a signed-in listener on the spot (a minute or so,
-// asked again every 4 seconds meanwhile) and kept for everyone after; a
-// visitor is offered to sign in, and shown the plain words when there are some.
+// They are read from /api/lyrics (functions/api/lyrics.js): the words written
+// for the track, never words heard by a machine. Written words not yet timed
+// are timed for a signed-in listener on the spot (a minute or so, asked again
+// every 4 seconds meanwhile) and kept for everyone after; meanwhile, and for a
+// visitor (offered to sign in), the words are shown as written. A track with
+// no words written says so, and nothing is asked.
 
 import React, { useEffect, useRef, useState } from 'react';
 import { LoaderCircle, X } from 'lucide-react';
@@ -46,7 +48,7 @@ const clock = (seconds: number) => {
  */
 function useLyrics(trackId: string): [LyricsState | null, () => void] {
   const [state, setState] = useState<LyricsState | null>(
-    () => known.get(trackId) ?? (inFlight.has(trackId) ? { status: 'processing' } : null),
+    () => known.get(trackId) ?? (inFlight.has(trackId) ? { status: 'processing', text: '' } : null),
   );
   const [attempt, setAttempt] = useState(0);
   const again = () => {
@@ -79,7 +81,7 @@ function useLyrics(trackId: string): [LyricsState | null, () => void] {
       if (!session) return show({ status: 'blocked', reason: 'sign-in', text });
       if (session.user.is_anonymous) return show({ status: 'blocked', reason: 'guest', text });
       asked.add(trackId);
-      show({ status: 'processing' });
+      show({ status: 'processing', text });
       const request = requestLyrics(trackId, session.access_token, text).then((result) => {
         inFlight.delete(trackId);
         if (result.status === 'done') known.set(trackId, result);
@@ -93,14 +95,15 @@ function useLyrics(trackId: string): [LyricsState | null, () => void] {
     const poll = async () => {
       const got = await readLyrics(trackId);
       if (!live) return;
-      const waiting = got.status === 'processing' || (got.status === 'none' && inFlight.has(trackId));
+      const waiting = got.status === 'processing' || (got.status === 'none' && got.text !== '' && inFlight.has(trackId));
       if (waiting) {
-        if (++polls > MOST_POLLS) return show({ status: 'blocked', reason: 'busy', text: '' });
-        show({ status: 'processing' });
+        if (++polls > MOST_POLLS) return show({ status: 'blocked', reason: 'busy', text: got.text });
+        show({ status: 'processing', text: got.text });
         timer = window.setTimeout(poll, POLL_MS);
         return;
       }
-      if (got.status === 'none' && !asked.has(trackId)) return ask(got.text);
+      // Only words someone wrote are timed
+      if (got.status === 'none' && got.text && !asked.has(trackId)) return ask(got.text);
       show(got);
     };
 
@@ -221,23 +224,39 @@ export default function SyncedLyrics({ track, onSeek, onClose }: {
             </li>
           ))}
         </ol>
-        <p className="lyrics-credit">كُتبت هذه الكلمات وتوقيتها آلياً من صوت الرادود، وقد يقع فيها خطأ.</p>
+        <p className="lyrics-credit">وُقّتت هذه الكلمات آلياً مع صوت الرادود، وقد يسبق السطرُ الصوتَ أو يتأخر عنه قليلاً.</p>
       </>
     );
   } else if (state.status === 'processing') {
     body = (
+      <>
+        <div className="lyrics-note" role="status">
+          <LoaderCircle size={28} className="lyrics-spin" aria-hidden="true" />
+          <p>نزامن الكلمات مع صوت الرادود…</p>
+          <p className="lyrics-muted">قد يستغرق ذلك دقيقة أو دقيقتين، ويمكنك متابعة الاستماع. تُحفظ بعدها لكل المستمعين.</p>
+        </div>
+        {state.text ? (
+          <section className="lyrics-plain" aria-labelledby="lyrics-plain-title">
+            <h3 id="lyrics-plain-title">الكلمات</h3>
+            <p>{state.text}</p>
+          </section>
+        ) : null}
+      </>
+    );
+  } else if (state.status === 'none' && !state.text) {
+    // Nobody wrote its words: there is nothing to time
+    body = (
       <div className="lyrics-note" role="status">
-        <LoaderCircle size={28} className="lyrics-spin" aria-hidden="true" />
-        <p>نكتب الكلمات من صوت الرادود…</p>
-        <p className="lyrics-muted">قد يستغرق ذلك دقيقة أو دقيقتين، ويمكنك متابعة الاستماع. تُحفظ الكلمات بعدها لكل المستمعين.</p>
+        <p>لم تُكتب كلمات هذا المقطع بعد.</p>
+        <p className="lyrics-muted">يضيفها صاحب المقطع من «تعديل المقطع»، فتظهر هنا وتتزامن مع الصوت تلقائياً.</p>
       </div>
     );
   } else {
     const said = state.status === 'blocked'
       ? BLOCKED_SAID[state.reason]
       : state.status === 'failed'
-        ? 'تعذّر استخراج كلمات متزامنة من صوت هذا المقطع.'
-        : 'لا توجد كلمات متزامنة لهذا المقطع بعد.';
+        ? 'تعذّرت مزامنة هذه الكلمات مع صوت المقطع.'
+        : 'لم تُزامَن هذه الكلمات مع الصوت بعد.';
     const plain = 'text' in state ? state.text : '';
     body = (
       <>

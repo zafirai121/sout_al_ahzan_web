@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  PER_DAY, PROMPT, LyricsError, audioMime, audioSource, cleanLines, durationSeconds, generateRequest,
-  linesToText, noteLyricsRequest, overLyricsLimit, parseClock, tooLong, transcribe,
+  PER_DAY, PROMPT, UNIT_BREAKS, LyricsError, alignLyrics, audioMime, audioSource, cleanLines, durationSeconds,
+  generateRequest, linesMatch, lyricUnits, noteLyricsRequest, overLyricsLimit, parseClock, promptFor, textKey, tooLong,
 } from '../../cloudflare/lyrics.js';
 import { activeLine } from '../../src/lib/synced_lyrics.ts';
 
@@ -25,24 +25,53 @@ test('clockTimesBecomeSeconds', () => {
   assert.equal(durationSeconds('0:00'), null);
 });
 
-test('geminisLinesAreMadeSafe', () => {
+test('aWrittenPoemBreaksIntoTheLinesSung', () => {
+  const poem = 'يا حسينُ   يا مظلوم\r\n\n  السلام  عليك *** يا أبا عبد الله\n***\n—\nلبيك\tيا حسين';
+  assert.deepEqual(lyricUnits(poem), ['يا حسينُ', 'يا مظلوم', 'السلام عليك', 'يا أبا عبد الله', 'لبيك', 'يا حسين']);
+  // Diacritics stay as written
+  assert.equal(lyricUnits('أَنا دَوم')[0], 'أَنا دَوم');
+  assert.deepEqual(lyricUnits(''), []);
+  assert.deepEqual(lyricUnits(null), []);
+  assert.deepEqual(lyricUnits('*** — ...'), []);
+  // A paragraph with no line breaks is cut between words, nothing lost
+  const long = Array.from({ length: 80 }, (_, i) => `كلمة${i}`).join(' ');
+  const cut = lyricUnits(long);
+  assert.ok(cut.length > 1 && cut.every((u) => u.length <= 120));
+  assert.equal(cut.join(' '), long);
+  // A mark of the words: the same for the same words, another for others
+  assert.equal(textKey(['a', 'b']), textKey(['a', 'b']));
+  assert.notEqual(textKey(['a', 'b']), textKey(['a', 'c']));
+  assert.match(textKey(['يا حسين']), /^[0-9a-f]{8}$/);
+});
+
+test('geminiGivesNumbersAndTheWrittenWordsAreShown', () => {
+  const units = ['السلام عليك', 'يا حسين يا مظلوم', 'لبيك'];
   const lines = cleanLines([
-    { time: '00:20', text: '  يا حسين   يا مظلوم ' },
-    { time: '00:05', text: 'السلام عليك' },
-    { time: 'later', text: 'بلا وقت' },
-    { time: '00:30', text: '   ' },
-    { time: '09:00', text: 'بعد نهاية المقطع' },
+    { time: '00:20', line: 2 },
+    { time: '00:05', line: 1, text: 'كلمات اخترعها' },
+    { time: 'later', line: 3 },
+    { time: '00:30', line: 9 },
+    { time: '00:31', line: 0 },
+    { time: '00:32', line: 1.5 },
+    { time: '09:00', line: 3 },
     'not a line',
-    { time: '00:20', text: 'نفس الثانية بعدها' },
-  ], 300);
+    { time: '00:20', line: '3' },
+    { time: '00:20', line: 2 },
+    { time: '01:00', line: 2 },
+  ], units, 300);
   assert.deepEqual(lines, [
     { time: 5, text: 'السلام عليك' },
     { time: 20, text: 'يا حسين يا مظلوم' },
-    { time: 20, text: 'نفس الثانية بعدها' },
+    { time: 20, text: 'لبيك' },
+    { time: 60, text: 'يا حسين يا مظلوم' },
   ]);
-  assert.equal(linesToText(lines), 'السلام عليك\nيا حسين يا مظلوم\nنفس الثانية بعدها');
-  assert.deepEqual(cleanLines('not json'), []);
-  assert.equal(cleanLines([{ time: '1:00', text: 'x'.repeat(1000) }])[0].text.length, 300);
+  // Whatever Gemini says, every word shown is one written
+  assert.ok(lines.every((l) => units.includes(l.text)));
+  assert.equal(linesMatch(lines, units), true);
+  assert.equal(linesMatch(lines, ['السلام عليك', 'لبيك']), false);
+  assert.equal(linesMatch([], units), false);
+  assert.deepEqual(cleanLines('not json', units), []);
+  assert.deepEqual(cleanLines([{ time: '0:01', line: 1 }], null), []);
 });
 
 test('onlyOurOwnFilesAreRead', () => {
@@ -62,23 +91,29 @@ test('onlyOurOwnFilesAreRead', () => {
   assert.equal(tooLong(null, 50 * 1024 * 1024), true);
 });
 
-test('theRequestAsksForTheSchemaAndNoThinking', () => {
-  const req = generateRequest('gemini-2.5-flash', 'https://g/files/abc', 'audio/mpeg');
+test('theRequestGivesTheNumberedLinesAndAsksForNumbersOnly', () => {
+  const units = ['السلام عليك', 'يا حسين'];
+  const req = generateRequest('gemini-2.5-flash', 'https://g/files/abc', 'audio/mpeg', units);
   assert.deepEqual(req.contents[0].parts[0], { fileData: { mimeType: 'audio/mpeg', fileUri: 'https://g/files/abc' } });
-  assert.equal(req.contents[0].parts[1].text, PROMPT);
+  assert.equal(req.contents[0].parts[1].text, `${PROMPT}\n1. السلام عليك\n2. يا حسين`);
+  assert.equal(promptFor(units), req.contents[0].parts[1].text);
   assert.equal(req.generationConfig.responseMimeType, 'application/json');
   assert.equal(req.generationConfig.responseSchema.type, 'ARRAY');
-  assert.deepEqual(req.generationConfig.responseSchema.items.required, ['time', 'text']);
+  // No room for words in the answer
+  assert.deepEqual(req.generationConfig.responseSchema.items.required, ['time', 'line']);
+  assert.deepEqual(Object.keys(req.generationConfig.responseSchema.items.properties), ['time', 'line']);
+  assert.equal(req.generationConfig.responseSchema.items.properties.line.type, 'INTEGER');
   assert.deepEqual(req.generationConfig.thinkingConfig, { thinkingBudget: 0 });
   // 3.x refuses a budget: a level only when one is set
-  assert.equal(generateRequest('gemini-3.5-flash', 'u', 'audio/mpeg').generationConfig.thinkingConfig, undefined);
-  assert.deepEqual(generateRequest('gemini-3.5-flash', 'u', 'audio/mpeg', 'LOW').generationConfig.thinkingConfig, { thinkingLevel: 'LOW' });
-  assert.equal(generateRequest('gemini-3.5-flash', 'u', 'audio/mpeg', 'lots').generationConfig.thinkingConfig, undefined);
+  assert.equal(generateRequest('gemini-3.5-flash', 'u', 'audio/mpeg', units).generationConfig.thinkingConfig, undefined);
+  assert.deepEqual(generateRequest('gemini-3.5-flash', 'u', 'audio/mpeg', units, 'LOW').generationConfig.thinkingConfig, { thinkingLevel: 'LOW' });
+  assert.equal(generateRequest('gemini-3.5-flash', 'u', 'audio/mpeg', units, 'lots').generationConfig.thinkingConfig, undefined);
 });
 
 test('theBatchScriptAsksTheSameWords', () => {
   const py = read('scripts/batch_lyrics.py');
   assert.ok(py.includes(PROMPT), 'scripts/batch_lyrics.py must send PROMPT exactly');
+  assert.ok(py.includes(UNIT_BREAKS), 'scripts/batch_lyrics.py must split the written words with UNIT_BREAKS');
   assert.match(read('scripts/requirements.txt'), /^google-genai/m);
 });
 
@@ -122,18 +157,19 @@ function fakeGemini({ answer, status = 200, state = 'ACTIVE', finishReason = 'ST
     if (u.endsWith('/v1beta/files/abc')) return Response.json({ state: 'ACTIVE' });
     if (u.includes(':generateContent')) {
       if (status !== 200) return new Response('{"error":{"message":"internal words"}}', { status });
-      return Response.json({ candidates: [{ finishReason, content: { parts: [{ text: JSON.stringify(answer ?? [{ time: '00:03', text: 'يا حسين' }]) }] } }] });
+      return Response.json({ candidates: [{ finishReason, content: { parts: [{ text: JSON.stringify(answer ?? [{ time: '00:03', line: 1 }]) }] } }] });
     }
     throw new Error(`unexpected ${u}`);
   };
   return { calls, fetchImpl };
 }
-const args = (fetchImpl) => ({ apiKey: 'k', body: 'bytes', size: 5, mimeType: 'audio/mpeg', name: 'track-1', fetchImpl, wait: async () => {} });
+const args = (fetchImpl) => ({ apiKey: 'k', units: ['يا حسين'], body: 'bytes', size: 5, mimeType: 'audio/mpeg', name: 'track-1', fetchImpl, wait: async () => {} });
 
 test('uploadedAskedAndDeleted', async () => {
   const g = fakeGemini({ state: 'PROCESSING' });
-  assert.deepEqual(await transcribe(args(g.fetchImpl)), [{ time: '00:03', text: 'يا حسين' }]);
+  assert.deepEqual(await alignLyrics(args(g.fetchImpl)), [{ time: '00:03', line: 1 }]);
   const [start, upload, poll, generate, del] = g.calls;
+  assert.match(JSON.parse(generate.body).contents[0].parts[1].text, /\n1\. يا حسين$/);
   assert.equal(start.headers['x-goog-upload-protocol'], 'resumable');
   assert.equal(start.headers['x-goog-upload-header-content-length'], '5');
   assert.equal(upload.headers['x-goog-upload-command'], 'upload, finalize');
@@ -149,7 +185,7 @@ test('uploadedAskedAndDeleted', async () => {
 test('busyIsTriedAgainRefusedIsNotAndTheFileGoesEitherWay', async () => {
   for (const [opts, retry] of [[{ status: 429 }, true], [{ status: 503 }, true], [{ status: 400 }, false], [{ finishReason: 'RECITATION' }, false], [{ finishReason: 'SAFETY' }, false]]) {
     const g = fakeGemini(opts);
-    const err = await transcribe(args(g.fetchImpl)).catch((e) => e);
+    const err = await alignLyrics(args(g.fetchImpl)).catch((e) => e);
     assert.ok(err instanceof LyricsError, JSON.stringify(opts));
     assert.equal(err.retry, retry, JSON.stringify(opts));
     assert.ok(!err.message.includes('internal words'));
@@ -158,14 +194,17 @@ test('busyIsTriedAgainRefusedIsNotAndTheFileGoesEitherWay', async () => {
     assert.equal(g.calls.filter((c) => c.url.includes(':generateContent')).length, retry ? 3 : 1, JSON.stringify(opts));
   }
   const g = fakeGemini();
-  await assert.rejects(transcribe({ ...args(g.fetchImpl), model: 'x/../../evil' }), /bad model/);
+  await assert.rejects(alignLyrics({ ...args(g.fetchImpl), model: 'x/../../evil' }), /bad model/);
+  // Nothing written, nothing sent
+  await assert.rejects(alignLyrics({ ...args(g.fetchImpl), units: [] }), /no written lines/);
+  assert.equal(g.calls.length, 0);
 });
 
 test('busyForAMomentStillGetsTheWords', async () => {
   const g = fakeGemini();
   let busy = 2;
   const flaky = async (url, init) => (String(url).includes(':generateContent') && busy-- > 0 ? new Response('{}', { status: 503 }) : g.fetchImpl(url, init));
-  assert.deepEqual(await transcribe(args(flaky)), [{ time: '00:03', text: 'يا حسين' }]);
+  assert.deepEqual(await alignLyrics(args(flaky)), [{ time: '00:03', line: 1 }]);
 });
 
 test('theLineBeingSungIsFound', () => {
@@ -201,8 +240,11 @@ function world({ row, caller = { id: 'u1' }, gemini = {} }) {
       if (init.method === 'PATCH') {
         const fields = JSON.parse(init.body);
         patches.push({ url: u, fields });
-        const lockFree = u.includes('or=(') && ['none', 'failed', 'processing'].includes(row.lyrics_status);
-        const match = u.includes('or=(') ? lockFree : u.includes('lyrics_status=eq.processing') ? row.lyrics_status === 'processing' : true;
+        const status = /lyrics_status=eq\.(\w+)/.exec(u)?.[1];
+        const at = /lyrics_updated_at=eq\.([^&]+)/.exec(u)?.[1];
+        const match = (!status || row.lyrics_status === status)
+          && (!at || row.lyrics_updated_at === at)
+          && (!u.includes('lyrics_updated_at=is.null') || row.lyrics_updated_at == null);
         if (match) Object.assign(row, fields);
         return Response.json(match ? [{ id: 1 }] : []);
       }
@@ -215,34 +257,61 @@ function world({ row, caller = { id: 'u1' }, gemini = {} }) {
 const { onRequestGet, onRequestPost } = await import('../../functions/api/lyrics.js');
 const post = (env, id = 1, token = 't') =>
   onRequestPost({ env, request: new Request('https://x/api/lyrics', { method: 'POST', headers: token ? { authorization: `Bearer ${token}` } : {}, body: JSON.stringify({ id }) }) });
-const baseRow = () => ({ status: 'public', user_id: 'u9', file_url: 'https://soutalahzan.com/user_uploads/u1/a.mp3', duration: '4:10', lyrics: null, lyrics_status: 'none', synced_lyrics: null, lyrics_updated_at: null });
+const POEM = 'يا حسين\nيا مظلوم';
+const baseRow = () => ({ status: 'public', user_id: 'u9', file_url: 'https://soutalahzan.com/user_uploads/u1/a.mp3', duration: '4:10', lyrics: POEM, lyrics_status: 'none', synced_lyrics: null, lyrics_updated_at: null });
+const getLyrics = async () => (await onRequestGet({ request: new Request('https://x/api/lyrics?id=1') })).json();
 
-test('aSignedInListenerGetsThemWrittenAndKept', async () => {
+test('aSignedInListenerGetsTheWrittenWordsTimedAndKept', async () => {
   const row = baseRow();
-  const w = world({ row });
+  const w = world({ row, gemini: { answer: [{ time: '00:03', line: 1 }, { time: '00:09', line: 2 }, { time: '00:15', line: 1 }] } });
   console.error = () => {};
+  // Before: the written words, not yet timed
+  assert.deepEqual(await getLyrics(), { status: 'none', text: POEM });
   const res = await post(w.env);
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { status: 'done', lines: [{ time: 3, text: 'يا حسين' }] });
+  const lines = [{ time: 3, text: 'يا حسين' }, { time: 9, text: 'يا مظلوم' }, { time: 15, text: 'يا حسين' }];
+  assert.deepEqual(await res.json(), { status: 'done', lines });
   assert.equal(row.lyrics_status, 'done');
-  assert.deepEqual(row.synced_lyrics, [{ time: 3, text: 'يا حسين' }]);
-  // Its empty plain lyrics filled with the same words
-  assert.equal(row.lyrics, 'يا حسين');
+  assert.deepEqual(row.synced_lyrics, lines);
+  // The written words are never touched
+  assert.equal(row.lyrics, POEM);
+  assert.equal(w.patches.some((p) => 'lyrics' in p.fields), false);
   assert.equal(w.patches[0].fields.lyrics_status, 'processing');
+  // Gemini was given the lines, numbered
+  const asked = JSON.parse(w.g.calls.find((c) => c.url.includes(':generateContent')).body);
+  assert.match(asked.contents[0].parts[1].text, /\n1\. يا حسين\n2\. يا مظلوم$/);
   // Counted against the account and the site
   assert.equal([...w.r2.keys.keys()].filter((k) => k.startsWith('lyrics/')).length, 2);
   // And read by anyone after
   const got = await onRequestGet({ request: new Request('https://x/api/lyrics?id=1') });
-  assert.deepEqual(await got.json(), { status: 'done', lines: [{ time: 3, text: 'يا حسين' }] });
+  assert.deepEqual(await got.json(), { status: 'done', lines });
   assert.equal(got.headers.get('cache-control'), 'no-store');
 });
 
-test('plainLyricsAUserWroteAreKept', async () => {
-  const row = { ...baseRow(), lyrics: 'كلمات كتبها صاحب المقطع' };
-  const w = world({ row });
-  await post(w.env);
-  assert.equal(row.lyrics, 'كلمات كتبها صاحب المقطع');
-  assert.equal(w.patches.some((p) => 'lyrics' in p.fields), false);
+test('noWordsWrittenNothingToShowAndNothingAsked', async () => {
+  for (const lyrics of [null, '', '   \n ***']) {
+    const row = { ...baseRow(), lyrics };
+    const w = world({ row });
+    assert.deepEqual(await getLyrics(), { status: 'none', text: '' });
+    const res = await post(w.env);
+    assert.equal(res.status, 422);
+    assert.deepEqual(await res.json(), { error: 'no text', status: 'none', text: '' });
+    assert.equal(w.g.calls.length, 0);
+    assert.equal(w.patches.length, 0);
+  }
+  // Lines timed once are not shown when the words have been taken away
+  world({ row: { ...baseRow(), lyrics: null, lyrics_status: 'done', synced_lyrics: [{ time: 3, text: 'يا حسين' }] } });
+  assert.deepEqual(await getLyrics(), { status: 'none', text: '' });
+});
+
+test('changedWordsAreTimedAgain', async () => {
+  const row = { ...baseRow(), lyrics: 'يا حسين\nيا عباس', lyrics_status: 'done', synced_lyrics: [{ time: 3, text: 'يا حسين' }, { time: 9, text: 'يا مظلوم' }], lyrics_updated_at: '2026-12-01T00:00:00.000+00:00' };
+  const w = world({ row, gemini: { answer: [{ time: '00:04', line: 2 }] } });
+  // 'يا مظلوم' is no longer written: those lines are not shown
+  assert.deepEqual(await getLyrics(), { status: 'none', text: 'يا حسين\nيا عباس' });
+  assert.deepEqual(await (await post(w.env)).json(), { status: 'done', lines: [{ time: 4, text: 'يا عباس' }] });
+  // Taken only as it was read
+  assert.match(w.patches[0].url, /lyrics_status=eq\.done&lyrics_updated_at=eq\.2026-12-01T00:00:00\.000\+00:00/);
 });
 
 test('guestsStrangersAndTheLongAreTurnedAway', async () => {
@@ -261,6 +330,8 @@ test('oneRequestPerTrackAtATime', async () => {
   const w = world({ row });
   const res = await post(w.env);
   assert.equal(res.status, 202);
+  assert.deepEqual(await res.json(), { status: 'processing', text: POEM });
+  assert.deepEqual(await getLyrics(), { status: 'processing', text: POEM });
   assert.equal(w.g.calls.length, 0);
   // A lock left by a request that died long ago is taken again
   row.lyrics_updated_at = new Date(Date.now() - 20 * 60_000).toISOString();
@@ -273,16 +344,25 @@ test('busyGeminiLeavesItFreeARefusalMarksItFailed', async () => {
   assert.equal(busy.lyrics_status, 'none');
   const refused = baseRow();
   const res = await post(world({ row: refused, gemini: { finishReason: 'RECITATION' } }).env);
-  assert.deepEqual(await res.json(), { status: 'failed' });
+  assert.deepEqual(await res.json(), { status: 'failed', text: POEM });
   assert.equal(refused.lyrics_status, 'failed');
-  // Nothing to hear: failed too
-  const silent = baseRow();
-  await post(world({ row: silent, gemini: { answer: [] } }).env);
-  assert.equal(silent.lyrics_status, 'failed');
+  assert.deepEqual(refused.synced_lyrics, { failed: textKey(['يا حسين', 'يا مظلوم']) });
+  // No written line heard, or only numbers not in the list: failed too
+  for (const answer of [[], [{ time: '00:03', line: 7 }]]) {
+    const silent = baseRow();
+    await post(world({ row: silent, gemini: { answer } }).env);
+    assert.equal(silent.lyrics_status, 'failed');
+  }
   // A failed one is not tried again on a listener's request
   const w = world({ row: refused });
-  assert.deepEqual(await (await post(w.env)).json(), { status: 'failed', text: '' });
+  assert.deepEqual(await (await post(w.env)).json(), { status: 'failed', text: POEM });
+  assert.deepEqual(await getLyrics(), { status: 'failed', text: POEM });
   assert.equal(w.g.calls.length, 0);
+  // Unless its words have been changed since
+  refused.lyrics = 'يا حسين\nيا مظلوم\nيا عباس';
+  assert.deepEqual(await getLyrics(), { status: 'none', text: refused.lyrics });
+  assert.equal((await post(w.env)).status, 200);
+  assert.equal(refused.lyrics_status, 'done');
 });
 
 test('theDailyLimitIsSaid', async () => {

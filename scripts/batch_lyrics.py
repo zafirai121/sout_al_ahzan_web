@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Synced lyrics ahead of time for the most heard tracks.
 
-Takes the most listened public tracks that have no lyrics yet
-(lyrics_status = 'none'), has Gemini write each one's lines with their times,
-and keeps them in Supabase: the same columns, the same rules and the same
-words to Gemini as the site's /api/lyrics (functions/api/lyrics.js,
-cloudflare/lyrics.js), so a listener later gets them at once.
+Takes the most listened public tracks whose words someone has written (their
+`lyrics`) and that are not timed yet (lyrics_status = 'none'), has Gemini say
+when each written line is sung, and keeps the result in Supabase: the same
+columns, the same rules and the same words to Gemini as the site's
+/api/lyrics (functions/api/lyrics.js, cloudflare/lyrics.js), so a listener
+later gets them at once. Gemini answers with line numbers and times only: the
+words kept are always the ones written, and a track with none written is never
+sent.
 
 Run from a computer, never from the site:
 
@@ -19,9 +22,9 @@ Run from a computer, never from the site:
 Keeps within Gemini's free quota: 6 seconds between tracks, and on 429
 (too many requests) or 503 (busy) it waits 60 seconds and asks again.
 GEMINI_MODEL and GEMINI_THINKING may be set as for the site. Each track is locked
-('processing') while it is written, so the site never writes the same one at
+('processing') while it is timed, so the site never times the same one at
 the same time; a track it can't finish is given back ('none') or marked
-'failed' when Gemini refuses it or hears no words. Keys are never printed.
+'failed' when Gemini refuses it or hears none of its lines. Keys are never printed.
 """
 
 import argparse
@@ -34,31 +37,39 @@ import sys
 import tempfile
 import time
 from datetime import datetime, timezone
-from urllib.parse import quote, unquote, urlparse
+from urllib.parse import unquote, urlparse
 
 import requests
 from google import genai
 from google.genai import errors, types
 
-# gemini-2.5-flash is no longer offered to new keys; 3.5 Flash wrote the words best
+# gemini-2.5-flash is no longer offered to new keys; 3.5 Flash heard them best
 DEFAULT_MODEL = "gemini-3.5-flash"
 DELAY_SECONDS = 6
 RATE_LIMIT_WAIT = 60
 MAX_TRIES = 5
 MAX_LINES = 1500
-MAX_LINE_LENGTH = 300
+MAX_UNITS = 600
+MAX_UNIT_LENGTH = 300
+CUT_LENGTH = 120
 
-# The same text as PROMPT in cloudflare/lyrics.js (a test checks they match)
-PROMPT = """You are transcribing an Arabic Shia elegy (latmiya, qasida or nai) sung or recited by a reciter (radood).
-Write down only the words the reciter sings or recites, line by line, with the moment each line starts.
+# Where a written poem breaks into the lines sung one at a time: the same
+# pattern as UNIT_BREAKS in cloudflare/lyrics.js (a test checks they match)
+UNIT_BREAKS = r"\r\n|\r|\n|\t| {3,}|\s*\*+\s*"
+
+# The same text as PROMPT in cloudflare/lyrics.js (a test checks they match);
+# the numbered lines follow it
+PROMPT = """You are timing the lyrics of an Arabic Shia elegy (latmiya, qasida or nai) sung or recited by a reciter (radood).
+After these rules come the poem's lines exactly as a person wrote them, one per row, each after its number. Listen to the audio and say when the reciter starts singing each line.
 
 Rules:
-- Only the reciter's voice. Skip music-only intros and endings, the sound of chest-beating (latm), the crowd's responses and chants, applause, silence, and anything said that is not part of the poem.
-- One entry per verse or half-verse, as it is sung. When a line or a chorus is sung again, write it again at the time it is sung again.
+- Answer with line numbers and times only. Never write, correct or add words.
+- Give a line each time it is sung: when a line or a chorus is sung again, give its number again at the time it is sung again.
 - "time" is when the reciter starts that line, as MM:SS from the start of the audio (H:MM:SS after the first hour). Times only grow.
-- "text" in Arabic script, exactly as pronounced: Iraqi dialect in its usual Iraqi spelling when it is sung in dialect, correct Modern Standard Arabic spelling when it is sung in fusha. No diacritics unless a word would be misread without them. No translation, no transliteration, no notes.
-- When a word is unclear, write your best guess; never invent lines that are not sung.
-- If there are no sung or recited words at all, return an empty array."""
+- Lines the reciter does not sing are left out. Music, chest-beating (latm), the crowd's chants and applause are not lines.
+- If none of the lines is sung, return an empty array.
+
+The lines:"""
 
 RESPONSE_SCHEMA = {
     "type": "ARRAY",
@@ -66,10 +77,10 @@ RESPONSE_SCHEMA = {
         "type": "OBJECT",
         "properties": {
             "time": {"type": "STRING", "description": "When the reciter starts this line, MM:SS (H:MM:SS after an hour)"},
-            "text": {"type": "STRING", "description": "The line in Arabic script, as sung"},
+            "line": {"type": "INTEGER", "description": "The line's number in the list given"},
         },
-        "required": ["time", "text"],
-        "property_ordering": ["time", "text"],
+        "required": ["time", "line"],
+        "property_ordering": ["time", "line"],
     },
 }
 
@@ -80,7 +91,45 @@ ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
 
 
 class Refused(Exception):
-    """Gemini read it and won't (or heard no words): the track is marked failed."""
+    """Gemini read it and won't (or heard none of its lines): the track is marked failed."""
+
+
+def lyric_units(text):
+    """The lines of a written poem, as lyricUnits in cloudflare/lyrics.js makes them."""
+    if not isinstance(text, str):
+        return []
+    units = []
+    for piece in re.split(UNIT_BREAKS, text):
+        unit = " ".join((piece or "").split())
+        if not any(ch.isalnum() for ch in unit):
+            continue
+        if len(unit) <= MAX_UNIT_LENGTH:
+            units.append(unit)
+        else:
+            part = ""
+            for word in unit.split(" "):
+                if part and len(part) + 1 + len(word) > CUT_LENGTH:
+                    units.append(part)
+                    part = word
+                else:
+                    part = f"{part} {word}" if part else word
+            if part:
+                units.append(part)
+        if len(units) >= MAX_UNITS:
+            return units[:MAX_UNITS]
+    return units
+
+
+def text_key(units):
+    """The same mark of the written lines as textKey in cloudflare/lyrics.js."""
+    h = 0x811C9DC5
+    for ch in "\n".join(units):
+        h = ((h ^ ord(ch)) * 0x01000193) & 0xFFFFFFFF
+    return f"{h:08x}"
+
+
+def prompt_for(units):
+    return PROMPT + "\n" + "\n".join(f"{i}. {unit}" for i, unit in enumerate(units, 1))
 
 
 def parse_clock(value):
@@ -101,21 +150,30 @@ def parse_clock(value):
     return int(h or 0) * 3600 + int(mm) * 60 + float(ss)
 
 
-def clean_lines(raw, duration=None):
-    """Gemini's lines made safe to keep (the same rules as cleanLines in cloudflare/lyrics.js)."""
+def clean_lines(raw, units, duration=None):
+    """Numbers turned into the written lines they name (the same rules as cleanLines in cloudflare/lyrics.js)."""
     if not isinstance(raw, list):
         return []
-    lines = []
+    lines, seen = [], set()
     for item in raw:
         if not isinstance(item, dict):
             continue
         t = parse_clock(item.get("time"))
-        text = item.get("text")
-        text = " ".join(text.split())[:MAX_LINE_LENGTH] if isinstance(text, str) else ""
-        if t is None or not text or (duration and t > duration + 2):
+        n = item.get("line")
+        if isinstance(n, str) and re.fullmatch(r"\d+", n.strip()):
+            n = int(n)
+        if isinstance(n, float) and n.is_integer():
+            n = int(n)
+        if t is None or isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= len(units):
+            continue
+        if duration and t > duration + 2:
             continue
         # To a tenth, rounded half up as Math.round does (Python's round() would not)
-        lines.append({"time": math.floor(t * 10 + 0.5) / 10, "text": text})
+        at = math.floor(t * 10 + 0.5) / 10
+        if (at, n) in seen:
+            continue
+        seen.add((at, n))
+        lines.append({"time": at, "text": units[n - 1]})
     lines.sort(key=lambda line: line["time"])
     return lines[:MAX_LINES]
 
@@ -174,8 +232,8 @@ def download(url, folder):
     return path, mime
 
 
-def transcribe(client, model, path, mime, name, thinking_level=""):
-    """Gemini's lines for one file; its uploaded copy is deleted in every case."""
+def align(client, model, path, mime, name, units, thinking_level=""):
+    """Gemini's numbers and times for one file and its written lines; its uploaded copy is deleted in every case."""
     uploaded = client.files.upload(file=path, config={"mime_type": mime, "display_name": name})
     try:
         for _ in range(30):
@@ -191,7 +249,7 @@ def transcribe(client, model, path, mime, name, thinking_level=""):
             raise RuntimeError("file still processing")
 
         config = {
-            "temperature": 0.2,
+            "temperature": 0,
             "max_output_tokens": 32768,
             "response_mime_type": "application/json",
             "response_schema": RESPONSE_SCHEMA,
@@ -201,7 +259,7 @@ def transcribe(client, model, path, mime, name, thinking_level=""):
             config["thinking_config"] = {"thinking_budget": 0}
         elif model.startswith("gemini-3") and thinking_level in ("MINIMAL", "LOW", "MEDIUM", "HIGH"):
             config["thinking_config"] = {"thinking_level": thinking_level}
-        response = client.models.generate_content(model=model, contents=[uploaded, PROMPT], config=config)
+        response = client.models.generate_content(model=model, contents=[uploaded, prompt_for(units)], config=config)
 
         feedback = getattr(response, "prompt_feedback", None)
         if feedback is not None and getattr(feedback, "block_reason", None):
@@ -224,7 +282,7 @@ def transcribe(client, model, path, mime, name, thinking_level=""):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Synced lyrics for the most heard tracks")
+    parser = argparse.ArgumentParser(description="Synced lyrics for the most heard tracks whose words are written")
     parser.add_argument("--limit", type=int, default=500, help="how many tracks (default 500)")
     parser.add_argument("--max-minutes", type=float, default=60, help="skip tracks longer than this (default 60)")
     parser.add_argument("--delay", type=float, default=DELAY_SECONDS, help="seconds between tracks (default 6)")
@@ -242,16 +300,21 @@ def main():
 
     rows = db.get(
         "audio_library?select=id,title,file_url,duration,lyrics"
-        "&lyrics_status=eq.none&status=eq.public"
+        "&lyrics_status=eq.none&status=eq.public&lyrics=not.is.null&lyrics=neq."
         f"&order=listen_count.desc.nullslast,id.asc&limit={max(1, args.limit)}"
     )
-    print(f"{len(rows)} tracks with no lyrics, most heard first (model {model})")
+    print(f"{len(rows)} tracks with written words not timed yet, most heard first (model {model})")
 
     done = failed = skipped = 0
     for n, row in enumerate(rows, 1):
         track_id = row["id"]
         label = f"[{n}/{len(rows)}] #{track_id} {row.get('title') or ''}"
         duration = parse_clock(row.get("duration"))
+        units = lyric_units((row.get("lyrics") or "").strip())
+        if not units:
+            print(f"{label}: skipped (no words written)")
+            skipped += 1
+            continue
         url = audio_url(row.get("file_url"), supabase_url)
         if not url:
             print(f"{label}: skipped (file not on our storage)")
@@ -262,12 +325,12 @@ def main():
             skipped += 1
             continue
         if args.dry_run:
-            print(f"{label}: would be written ({row.get('duration')})")
+            print(f"{label}: would be timed ({row.get('duration')}, {len(units)} lines)")
             continue
 
         # The lock: only if the site has not taken this track meanwhile
         if not db.patch(f"audio_library?id=eq.{track_id}&lyrics_status=eq.none", {"lyrics_status": "processing", "lyrics_updated_at": now_iso()}):
-            print(f"{label}: skipped (being written by the site)")
+            print(f"{label}: skipped (being timed by the site)")
             skipped += 1
             continue
 
@@ -278,21 +341,16 @@ def main():
             try:
                 with tempfile.TemporaryDirectory() as folder:
                     path, mime = download(url, folder)
-                    raw = transcribe(client, model, path, mime, f"track-{track_id}", thinking_level)
-                lines = clean_lines(raw, duration)
+                    raw = align(client, model, path, mime, f"track-{track_id}", units, thinking_level)
+                lines = clean_lines(raw, units, duration)
                 if not lines:
-                    raise Refused("no words")
+                    raise Refused("no line heard")
                 release({"synced_lyrics": lines, "lyrics_status": "done"})
-                # The plain words too, when the track has none (and nobody wrote some meanwhile)
-                current = row.get("lyrics")
-                if not (isinstance(current, str) and current.strip()):
-                    unchanged = "is.null" if current is None else "eq." + quote(current, safe="")
-                    db.patch(f"audio_library?id=eq.{track_id}&lyrics={unchanged}", {"lyrics": "\n".join(l["text"] for l in lines)})
-                print(f"{label}: {len(lines)} lines")
+                print(f"{label}: {len(lines)} lines timed")
                 done += 1
                 break
             except Refused as err:
-                release({"lyrics_status": "failed"})
+                release({"lyrics_status": "failed", "synced_lyrics": {"failed": text_key(units)}})
                 print(f"{label}: failed ({err})")
                 failed += 1
                 break
@@ -303,7 +361,7 @@ def main():
                     time.sleep(RATE_LIMIT_WAIT)
                     continue
                 if isinstance(err, errors.ClientError) and err.code != 429:
-                    release({"lyrics_status": "failed"})
+                    release({"lyrics_status": "failed", "synced_lyrics": {"failed": text_key(units)}})
                     print(f"{label}: failed (Gemini {err.code})")
                     failed += 1
                 else:
@@ -319,7 +377,7 @@ def main():
 
         time.sleep(args.delay)
 
-    print(f"Done: {done} written, {failed} failed, {skipped} skipped")
+    print(f"Done: {done} timed, {failed} failed, {skipped} skipped")
 
 
 if __name__ == "__main__":
