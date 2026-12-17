@@ -9,7 +9,7 @@
 // (cloudflare/lyrics.js, cloudflare/lyrics_submit.js), so every line kept is
 // one of the lines of the words kept.
 // (tests: scripts/site/lyrics_studio.test.mjs)
-import { lyricUnits } from '../../cloudflare/lyrics.js';
+import { durationSeconds, lyricUnits, parseClock } from '../../cloudflare/lyrics.js';
 import { cleanLyricsText, textProblem } from '../../cloudflare/lyrics_submit.js';
 import type { LyricLine } from './synced_lyrics';
 
@@ -203,4 +203,68 @@ export function lineCount(n: number, format: (n: number) => string = String): st
   if (tail >= 3 && tail <= 10) return `${format(n)} أسطر`;
   if (tail >= 11) return `${format(n)} سطراً`;
   return `${format(n)} سطر`;
+}
+
+// ─── Words that come with their times ───────────────────────────────────────
+
+/** A track's duration ("M:SS" or "H:MM:SS") in seconds; null when unknown */
+export const trackSeconds = (duration: string | null | undefined): number | null => durationSeconds(duration ?? null);
+
+// Marks a phone or another app may leave unseen in copied text (the direction
+// of the writing, joiners): they would keep a time from being read
+const UNSEEN = /[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+// A time at the start of a line: [01:05], [1:05.5], (01:05), 01:05 - …, ١:٠٥
+const TIMED_LINE = /^\s*[[(]?\s*((?:\d{1,2}:)?\d{1,3}:\d{2}(?:[.,]\d{1,3})?)\s*[\])]?\s*[-–—:|]?\s*(.*)$/;
+// What is said about the singing, not sung: (إعادة), (×2 — حتى ~06:15), (مقدمة صوتية)
+const NOTES = /\([^)]*\)|\[[^\]]*\]|（[^）]*）/g;
+const TIMES = /[×x]\s*\d+\s*$/i;
+const HAS_LETTER = /\p{L}/u;
+
+export type TimedText = {
+  /** The words, each line sung once, in the order first sung */
+  text: string;
+  /** Every line as sung (a chorus as often as it comes), in time order */
+  stamps: Stamp[];
+  /** Lines with a time and words found */
+  lines: number;
+  /** Lines with a time after the end of the track, left out */
+  beyond: number;
+};
+
+/**
+ * Words written with the time each line is sung, as Gemini's app or a
+ * lyrics site gives them ("[01:05] ما أسامح والعذر ما ينقبل"): the words
+ * and their stamps, so the track need not be heard from the start. What is
+ * in brackets is left out (a line sung again marked (إعادة), (×2), the music
+ * between), and a line with no words; a line sung again is the same line
+ * stamped again. [end]: the track's length, when known: a time after it is
+ * left out. null when fewer than two lines have a time: words with no times.
+ */
+export function timedText(raw: string, end: number | null = null): TimedText | null {
+  const found: { time: number; text: string }[] = [];
+  for (const row of raw.replace(UNSEEN, '').split(/\r\n|\r|\n/)) {
+    // Arabic digits read as such (one for one: the words keep their own)
+    const m = TIMED_LINE.exec(row.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))));
+    if (!m) continue;
+    const time = parseClock(m[1].replace(',', '.'));
+    const words = row.slice(row.length - m[2].length)
+      .replace(NOTES, ' ').replace(TIMES, ' ').replace(/[*\t]/g, ' ').replace(/\s+/g, ' ').replace(/^[\s\-–—:|]+|[\s\-–—|]+$/g, '').trim();
+    if (time === null || !HAS_LETTER.test(words)) continue;
+    found.push({ time: tenth(time), text: words });
+  }
+  if (found.length < 2) return null;
+
+  // Each line once, as the server splits the words (a long one may be cut: its first part takes the time)
+  const units: string[] = [];
+  const first = new Map<string, number>();
+  for (const { text } of found) {
+    if (first.has(text)) continue;
+    const parts = lyricUnits(text) as string[];
+    if (!parts.length) continue;
+    first.set(text, units.length);
+    units.push(...parts);
+  }
+  const kept = found.filter((f) => first.has(f.text) && (end === null || f.time <= end));
+  const stamps = kept.map((f) => ({ line: first.get(f.text)!, time: f.time })).sort((a, b) => a.time - b.time);
+  return { text: units.join('\n'), stamps, lines: found.length, beyond: found.length - kept.length };
 }

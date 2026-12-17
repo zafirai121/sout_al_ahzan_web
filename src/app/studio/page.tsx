@@ -6,6 +6,9 @@
 // name); a track opens with its player on top and its words below:
 //
 //   «الكلمات»   the words, pasted from the web (a Google search is a tap away);
+//               words pasted with their times ("[01:05] …", as Gemini's app
+//               gives them) are timed from those: «خذ التوقيت من النص», then
+//               reviewed, without hearing the track from the start;
 //               «أرسل إلى Gemini» sends the track to be timed in the background
 //               (/api/lyrics-queue), so the admin goes on to the next: it is
 //               found under «جاهزة للمراجعة» when timed. «وقّت الآن وانتظر»
@@ -27,7 +30,7 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  ArrowRight, Check, ClipboardPaste, Download, Hand, Hourglass, LoaderCircle, Minus, Pause, Play, Plus, RotateCcw, RotateCw, Search, Sparkles,
+  ArrowRight, Check, ClipboardPaste, Clock, Download, Hand, Hourglass, LoaderCircle, Minus, Pause, Play, Plus, RotateCcw, RotateCw, Search, Sparkles,
   Trash2, Undo2,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
@@ -37,7 +40,7 @@ import { SignInButtons } from '@/components/me/Me';
 import { activeLine, lyricsSearchUrl, readLyrics, requestLyrics, submitLyrics } from '@/lib/synced_lyrics';
 import {
   carryStamps, clock, FIRST_SPEED, lineCount, linesOf, nextLine, NUDGE, nudge, Speed, SPEEDS, Stamp, stamp, stampsOf, studioWords,
-  tapTime, undoTarget, untimed, without,
+  tapTime, timedText, trackSeconds, undoTarget, untimed, without,
 } from '@/lib/studio_timing';
 import { GEMINI_SAID, GeminiCalls, GeminiError, timeWithGemini } from '@/lib/studio_gemini';
 import {
@@ -542,6 +545,14 @@ function Editor({ id }: { id: number }) {
 
   const words = useMemo(() => studioWords(raw), [raw]);
   const units = words.units;
+  // Words pasted with the time of each line: timed from those, up to the track's end
+  const trackEnd = typeof track === 'object' && track ? trackSeconds(track.duration) : null;
+  const pasted = useMemo(() => timedText(raw, length || trackEnd), [raw, length, trackEnd]);
+  const pastedBanner = useRef<HTMLDivElement>(null);
+  const hasTimes = Boolean(pasted);
+  useEffect(() => {
+    if (hasTimes && tab === 'words') pastedBanner.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [hasTimes, tab]);
 
   // Work not yet kept stays on the phone
   useEffect(() => {
@@ -791,6 +802,23 @@ function Editor({ id }: { id: number }) {
     setQueued(null);
     setSaved('ok');
     setTrack((t) => (t && typeof t === 'object' ? { ...t, timed: 'manual', lyrics: words.text, lines: result.lines } : t));
+  };
+
+  // The times written in the words taken as the timing: the words become
+  // their lines (each once), and every line sung is stamped when it says
+  const takeTimes = () => {
+    if (!pasted || working) return;
+    if (current.current.length && !window.confirm('سيستبدل التوقيت المأخوذ من النص توقيت السطور الحالي. هل تتابع؟')) return;
+    current.current = pasted.stamps;
+    setRaw(pasted.text);
+    setStamps(pasted.stamps);
+    setHistory([]);
+    setDirty(true);
+    setSaved('');
+    setGemini(null);
+    const left = pasted.beyond ? `، وتُرك ${lineCount(pasted.beyond, ar.format)} وقتها بعد نهاية المقطع` : '';
+    setNote(`أُخذ توقيت ${lineCount(pasted.stamps.length, ar.format)} من النص${left}. الأوقات المكتوبة تقريبية: اضغط على وقت أي سطر لتسمعه، وأصلح ما لا يطابق، ثم اضغط «حفظ».`);
+    setTab('review');
   };
 
   // Sent to Gemini to be timed in the background: the admin goes on to the
@@ -1043,11 +1071,24 @@ function Editor({ id }: { id: number }) {
 
       {tab === 'words' ? (
         <section className="studio-pane studio-words" aria-label="الكلمات">
+          {pasted ? (
+            <div className="studio-banner is-ok is-stacked" role="status" ref={pastedBanner}>
+              <span className="studio-banner-text">
+                <Clock size={18} aria-hidden="true" />
+                <span>في النص {lineCount(pasted.lines, ar.format)} مع أوقاتها. خذ التوقيت منها بدل الاستماع إلى المقطع كله، ثم راجعه.</span>
+              </span>
+              <span className="studio-banner-actions">
+                <button type="button" className="studio-btn is-gold" onClick={takeTimes} disabled={working}>
+                  <Clock size={16} aria-hidden="true" /> خذ التوقيت من النص
+                </button>
+              </span>
+            </div>
+          ) : null}
           <textarea
             value={raw}
             readOnly={working}
             onChange={(e) => changeWords(e.target.value)}
-            placeholder="الصق كلمات القصيدة هنا، كل شطر في سطر."
+            placeholder="الصق كلمات القصيدة هنا، كل شطر في سطر. ويُقبل نص فيه أوقات مثل [01:05] فيؤخذ التوقيت منها."
             aria-label="كلمات القصيدة"
           />
           <div className="studio-words-tools">
@@ -1057,7 +1098,7 @@ function Editor({ id }: { id: number }) {
             </a>
           </div>
           {raw.trim() && words.problem ? <p className="studio-banner is-error" role="alert">النص قصير جداً. اكتب كلمات القصيدة كاملة.</p> : null}
-          {units.length ? (
+          {units.length && !pasted ? (
             <>
               <TimeButtons
                 onSend={sendToGemini}

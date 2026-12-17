@@ -11,7 +11,7 @@ import { lyricUnits, manualLines, MANUAL } from '../../cloudflare/lyrics.js';
 import { cleanLyricsText } from '../../cloudflare/lyrics_submit.js';
 import {
   REACTION, SPEEDS, FIRST_SPEED, carryStamps, clock, lineCount, lineMap, linesOf, nextLine, nudge, stamp, stampsOf, studioWords,
-  tapTime, undoTarget, untimed, without,
+  tapTime, undoTarget, untimed, without, timedText, trackSeconds,
 } from '../../src/lib/studio_timing.ts';
 import { GEMINI_SAID, POLL_FOR_MS, POLL_MS, timeWithGemini } from '../../src/lib/studio_gemini.ts';
 import { SOURCE_SAID, readLyrics, requestLyrics, submitLyrics } from '../../src/lib/synced_lyrics.ts';
@@ -450,4 +450,88 @@ test('phonesStayInTheStudio', () => {
     });
     assert.equal(went, null, address);
   }
+});
+
+// ─── Words that come with their times ───────────────────────────────────────
+
+// As Gemini's app gave them for «ما سامحك» (an unseen mark before each line, as copied)
+const WITH_TIMES = [
+  'document:',
+  'المقدمة واللازمة الأولى (~00:00 – 01:05)',
+  '[00:00] (مقدمة صوتية ومؤثرات)',
+  '[00:07] ما سامحك',
+  '[00:11] ما سامحك.. عذرك أرفضه و لا تجي لزيارتي',
+  '[00:22] ما سامحك.. وبموتي ما أقبل تشيّع جنازتي',
+  '[00:33] ما سامحك.. ما سامحك',
+  '[00:42] (دخول الإيقاع والجمهور)',
+  '[00:42] ما سامحك.. عذرك أرفضه و لا تجي لزيارتي',
+  'المقطع الأول (~01:05 – 02:32)',
+  '[01:05] ما أسامح والعذر ما ينقبل / إنت طبعك مايل و ما تنعدل',
+  '[01:13] (إعادة) ما أسامح والعذر ما ينقبل / إنت طبعك مايل و ما تنعدل',
+  '[01:49] (إعادة ثالثة) لا والعصر لا والضحى / لا ترجّه مني امسامحه',
+  '[03:09] (كلمة إهداء للسيد عبد الخالق المحنّى)',
+  '[04:40] ما سامحك.. عذرك أرفضه و لا تجي لزيارتي / وبموتي ما أقبل تشيّع جنازتي (×2)',
+  '[06:06] هو علي خير العمل (×3 — حتى ~06:15)',
+  '[15:17] ما سامحك.. ما سامحك (الختام)  ',
+  'ملاحظ',
+].map((line) => `\u200b${line}`).join('\n');
+
+test('wordsPastedWithTheirTimesAreTimedFromThem', () => {
+  const got = timedText(WITH_TIMES);
+  // Each line once, in the order first sung; what is said about the singing left out
+  assert.deepEqual(got.text.split('\n'), [
+    'ما سامحك',
+    'ما سامحك.. عذرك أرفضه و لا تجي لزيارتي',
+    'ما سامحك.. وبموتي ما أقبل تشيّع جنازتي',
+    'ما سامحك.. ما سامحك',
+    'ما أسامح والعذر ما ينقبل / إنت طبعك مايل و ما تنعدل',
+    'لا والعصر لا والضحى / لا ترجّه مني امسامحه',
+    'ما سامحك.. عذرك أرفضه و لا تجي لزيارتي / وبموتي ما أقبل تشيّع جنازتي',
+    'هو علي خير العمل',
+  ]);
+  // Every line as sung, a chorus each time it comes
+  assert.deepEqual(got.stamps, [
+    { line: 0, time: 7 }, { line: 1, time: 11 }, { line: 2, time: 22 }, { line: 3, time: 33 }, { line: 1, time: 42 },
+    { line: 4, time: 65 }, { line: 4, time: 73 }, { line: 5, time: 109 }, { line: 6, time: 280 }, { line: 7, time: 366 }, { line: 3, time: 917 },
+  ]);
+  assert.equal(got.lines, 11);
+  assert.equal(got.beyond, 0);
+  // The words as the server splits them: every line kept is one of them
+  assert.deepEqual(lyricUnits(cleanLyricsText(got.text)), got.text.split('\n'));
+  const end = trackSeconds('15:20');
+  assert.ok(manualLines(got.stamps.map((s) => ({ time: s.time, text: got.text.split('\n')[s.line] })), lyricUnits(got.text), end));
+  // A time after the track's end is left out, and said
+  const shorter = timedText(WITH_TIMES, 10 * 60);
+  assert.equal(shorter.beyond, 1);
+  assert.equal(shorter.stamps.at(-1).time, 366);
+});
+
+test('timesAreReadAsTheyComeWritten', () => {
+  const lines = (raw) => timedText(raw)?.stamps.map((s) => s.time);
+  assert.deepEqual(lines('[0:05] يا حسين\n[1:02.5] يا مظلوم\n[1:02:03] يا عباس'), [5, 62.5, 3723]);
+  assert.deepEqual(lines('(00:05) يا حسين\n00:09 - يا مظلوم\n[٠٠:١٢] يا عباس\n00:15: يا زينب'), [5, 9, 12, 15]);
+  // Written out of order: sung in time order
+  assert.deepEqual(lines('[00:20] يا مظلوم\n[00:05] يا حسين'), [5, 20]);
+  // Arabic digits in the words stay as written
+  assert.equal(timedText('[00:05] سنة ٦١ للهجرة\n[00:09] يا حسين').text.split('\n')[0], 'سنة ٦١ للهجرة');
+  // Words with no times, or one only: not timed text
+  assert.equal(timedText('يا حسين\nيا مظلوم\nيا عباس'), null);
+  assert.equal(timedText('[00:05] يا حسين\nيا مظلوم'), null);
+  assert.equal(timedText('[00:05] (موسيقى)\n[00:09] (تصفيق)'), null);
+  // A time not a time
+  assert.equal(timedText('[00:75] يا حسين\n[00:80] يا مظلوم'), null);
+});
+
+test('theStudioTakesTheTimesWrittenInTheWords', () => {
+  const page = read('src/app/studio/page.tsx');
+  // Up to the track's end (its file's length, else as the library says)
+  assert.match(page, /timedText\(raw, length \|\| trackEnd\)/);
+  assert.match(page, /خذ التوقيت من النص/);
+  // Asked first when there is timing already; then up for review, said to be near
+  assert.match(page, /window\.confirm\('سيستبدل التوقيت المأخوذ من النص توقيت السطور الحالي\. هل تتابع؟'\)/);
+  assert.match(page, /setRaw\(pasted\.text\);\s*setStamps\(pasted\.stamps\);/);
+  assert.match(page, /الأوقات المكتوبة تقريبية/);
+  assert.match(page, /setTab\('review'\);\s*\};\s*\/\/ Sent to Gemini/);
+  // Not sent to Gemini with the times in it
+  assert.match(page, /\{units\.length && !pasted \? \(/);
 });
