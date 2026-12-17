@@ -13,7 +13,8 @@ words are not written from the audio (that made up whole lines over
 chest-beating and Iraqi dialect).
 
 Tracks already timed are passed over; with --force they are timed again from
-the words written now (if that fails, the lines timed before stay).
+the words written now (if that fails, the lines timed before stay). Lines the
+admin timed by hand in the studio (/studio) are never timed again here.
 
 Run from a computer, never from the site:
 
@@ -51,6 +52,8 @@ from google.genai import errors, types
 
 # gemini-2.5-flash is no longer offered to new keys; 3.5 Flash heard them best
 DEFAULT_MODEL = "gemini-3.5-flash"
+# lyrics_sync_source of lines the admin timed by hand (cloudflare/lyrics.js MANUAL)
+MANUAL = "manual"
 DELAY_SECONDS = 6
 RATE_LIMIT_WAIT = 60
 MAX_TRIES = 5
@@ -327,6 +330,8 @@ def main():
     rows = db.get(
         "audio_library?select=id,title,file_url,duration,lyrics,lyrics_status,lyrics_sync_source"
         f"&lyrics_status={statuses}&status=eq.public&lyrics=not.is.null&lyrics=neq."
+        # Lines the admin timed by hand in the studio stay as they are, --force or not
+        f"&or=(lyrics_sync_source.is.null,lyrics_sync_source.neq.{MANUAL})"
         f"&order=listen_count.desc.nullslast,id.asc&limit={max(1, args.limit)}"
     )
     which = "not timed yet, or timed (--force)" if args.force else "not timed yet"
@@ -338,6 +343,10 @@ def main():
         label = f"[{n}/{len(rows)}] #{track_id} {row.get('title') or ''}"
         duration = parse_clock(row.get("duration"))
         units = lyric_units((row.get("lyrics") or "").strip())
+        if row.get("lyrics_sync_source") == MANUAL:
+            print(f"{label}: skipped (timed by hand in the studio)")
+            skipped += 1
+            continue
         if not units:
             print(f"{label}: skipped (no words written)")
             skipped += 1

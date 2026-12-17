@@ -7,7 +7,7 @@ export default function robots(): MetadataRoute.Robots {
     rules: {
       userAgent: '*',
       allow: '/',
-      disallow: ['/settings', '/account', '/profile', '/admin'],
+      disallow: ['/settings', '/account', '/profile', '/admin', '/studio'],
     },
     sitemap: 'https://web.soutalahzan.com/sitemap.xml',
   };

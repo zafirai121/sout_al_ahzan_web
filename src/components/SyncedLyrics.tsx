@@ -14,11 +14,11 @@
 // Above the words: where the timed lines came from, a Google search for the
 // words, and «أضف أو صحّح الكلمات»: a signed-in listener's words go to the
 // admin for review (/api/lyrics-submit); the admin's own are kept at once and
-// timed again on the spot, and the admin may time the words written again.
-// Every word is shown as plain text.
+// timed again on the spot, and the admin may time the words written again,
+// or time them by hand in the studio (/studio). Every word is shown as plain text.
 
 import React, { useEffect, useRef, useState } from 'react';
-import { LoaderCircle, PencilLine, RefreshCw, Search, X } from 'lucide-react';
+import { LoaderCircle, PencilLine, RefreshCw, Search, Timer, X } from 'lucide-react';
 import { Track } from '@/context/PlayerContext';
 import { usePlayer } from '@/context/PlayerContext';
 import { useAuth } from '@/context/AuthContext';
@@ -366,8 +366,24 @@ export default function SyncedLyrics({ track, onSeek, onClose }: {
           <PencilLine size={16} aria-hidden="true" />
           أضف أو صحّح الكلمات
         </button>
+        {admin && !editing ? (
+          <a className="lyrics-tool" href={`/studio?track=${encodeURIComponent(track.id)}`}>
+            <Timer size={16} aria-hidden="true" />
+            مزامنة يدوية في الاستوديو
+          </a>
+        ) : null}
         {admin && written && !editing ? (
-          <button type="button" className="lyrics-tool" disabled={state?.status === 'processing'} onClick={() => tryAgain(true)}>
+          <button
+            type="button"
+            className="lyrics-tool"
+            disabled={state?.status === 'processing'}
+            onClick={() => {
+              // Lines timed by hand are not given to Gemini by a slip of the finger
+              if (state?.status === 'done' && state.source === 'manual'
+                && !window.confirm('هذه الكلمات مزامنة يدوياً. هل تريد استبدال توقيتها بتوقيت Gemini؟')) return;
+              tryAgain(true);
+            }}
+          >
             <RefreshCw size={16} aria-hidden="true" />
             إعادة المزامنة من النص الحالي
           </button>

@@ -1,0 +1,854 @@
+/* The lyrics studio (/studio): made for a phone held in one hand. Gold is the
+   site's gradient (--gold-gradient), never a flat gold: on text through
+   background-clip, on borders through an opaque padding-box over it. */
+
+.studio,
+.studio-editor {
+  position: fixed;
+  inset: 0;
+  background: var(--bg-base);
+  color: var(--text-bright);
+  direction: rtl;
+}
+
+.studio {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.studio button,
+.studio-editor button,
+.studio-editor a {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.studio-home {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: calc(14px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));
+}
+
+.studio-note {
+  color: var(--text-subdued);
+  text-align: center;
+  padding: 24px 8px;
+  line-height: 1.7;
+}
+
+.studio-note p {
+  margin: 0 0 12px;
+}
+
+.studio-hint {
+  color: var(--text-subdued);
+  font-size: var(--text-sm);
+  line-height: 1.7;
+  margin: 8px 0 12px;
+}
+
+/* ─── Sign-in ─────────────────────────────────────────────────────────── */
+
+.studio-gate {
+  max-width: 420px;
+  margin: 12vh auto 0;
+  padding: 0 16px;
+  text-align: center;
+}
+
+.studio-gate img {
+  border-radius: 22px;
+}
+
+.studio-gate h1 {
+  font-size: var(--text-2xl);
+  margin: 16px 0 8px;
+}
+
+.studio-gate p {
+  color: var(--text-base);
+  line-height: 1.7;
+}
+
+.studio-gate-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  margin-top: 18px;
+}
+
+/* ─── The top of the list ─────────────────────────────────────────────── */
+
+.studio-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.studio-top img {
+  border-radius: 12px;
+  flex: none;
+}
+
+.studio-top div {
+  flex: 1;
+  min-width: 0;
+}
+
+.studio-top h1 {
+  font-size: var(--text-xl);
+  margin: 0;
+  background: var(--gold-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.studio-top p {
+  margin: 2px 0 0;
+  color: var(--text-subdued);
+  font-size: var(--text-sm);
+}
+
+.studio-install {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 8px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: linear-gradient(#1f1b14, #1f1b14) padding-box, var(--gold-gradient) border-box;
+  color: var(--text-bright);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.studio-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
+  height: 46px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-highlight);
+  color: var(--text-subdued);
+  margin-bottom: 16px;
+}
+
+.studio-search:focus-within {
+  outline: 2px solid transparent;
+  border: 1px solid transparent;
+  background: linear-gradient(var(--bg-highlight), var(--bg-highlight)) padding-box, var(--gold-gradient) border-box;
+}
+
+.studio-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text-bright);
+  font: inherit;
+  font-size: var(--text-lg);
+  outline: none;
+}
+
+/* ─── The reciters: one row of square cards ───────────────────────────── */
+
+.studio-reciters {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  padding: 2px 2px 10px;
+  margin: 0 -16px;
+  padding-inline: 16px;
+  scrollbar-width: none;
+}
+
+.studio-reciters::-webkit-scrollbar {
+  display: none;
+}
+
+.studio-reciter {
+  flex: none;
+  width: 96px;
+  scroll-snap-align: start;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-base);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.studio-reciter img {
+  width: 88px;
+  height: 88px;
+  object-fit: cover;
+  border-radius: 14px;
+  border: 3px solid transparent;
+  background: var(--bg-highlight);
+}
+
+.studio-reciter span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-align: center;
+  line-height: 1.4;
+}
+
+.studio-reciter.is-on img {
+  background: linear-gradient(var(--bg-highlight), var(--bg-highlight)) padding-box, var(--gold-gradient) border-box;
+}
+
+.studio-reciter.is-on span {
+  background: var(--gold-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  font-weight: 700;
+}
+
+/* ─── A reciter's tracks ─────────────────────────────────────────────── */
+
+.studio-tracks {
+  margin-top: 8px;
+}
+
+.studio-tracks-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.studio-tracks-head h2 {
+  font-size: var(--text-lg);
+  margin: 6px 0 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio-tracks-head span {
+  color: var(--text-subdued);
+  font-size: var(--text-sm);
+}
+
+.studio-chips,
+.studio-speeds {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.studio-chips {
+  margin-bottom: 10px;
+}
+
+.studio-chip {
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--divider);
+  background: var(--bg-highlight);
+  color: var(--text-base);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.studio-chip.is-on {
+  border-color: transparent;
+  background: var(--gold-gradient);
+  color: var(--on-primary);
+  font-weight: 700;
+}
+
+.studio-track-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.studio-track {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 4px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.studio-track:active {
+  background: var(--bg-press);
+}
+
+.studio-track img {
+  width: 52px;
+  height: 52px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex: none;
+  background: var(--bg-highlight);
+}
+
+.studio-track-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.studio-track-title {
+  font-size: var(--text-lg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio-track-meta {
+  display: flex;
+  gap: 8px;
+  color: var(--text-subdued);
+  font-size: var(--text-sm);
+}
+
+.studio-timed {
+  flex: none;
+  font-size: var(--text-xs);
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--divider);
+  color: var(--text-subdued);
+}
+
+.studio-timed.is-auto {
+  color: var(--text-base);
+  background: var(--bg-highlight);
+}
+
+.studio-timed.is-manual {
+  border-color: transparent;
+  background: linear-gradient(#1f1b14, #1f1b14) padding-box, var(--gold-gradient) border-box;
+  color: var(--text-bright);
+}
+
+/* ─── One track ───────────────────────────────────────────────────────── */
+
+.studio-editor {
+  display: flex;
+  flex-direction: column;
+  max-width: 640px;
+  margin: 0 auto;
+}
+
+.studio-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: calc(8px + env(safe-area-inset-top)) 12px 8px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.studio-icon-btn,
+.studio-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: none;
+  color: var(--text-bright);
+  font: inherit;
+  cursor: pointer;
+  padding: 8px;
+  border-radius: var(--radius-pill);
+}
+
+.studio-back {
+  margin-bottom: 8px;
+}
+
+.studio-bar-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.studio-bar-title h1 {
+  font-size: var(--text-lg);
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio-bar-title p {
+  margin: 2px 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-subdued);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio-save {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 9px 16px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--gold-gradient);
+  color: var(--on-primary);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.studio-save:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.studio-spin {
+  animation: studio-spin 0.9s linear infinite;
+}
+
+@keyframes studio-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.studio-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 8px 12px 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-highlight);
+  color: var(--text-base);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.studio-banner.is-ok {
+  border: 1px solid transparent;
+  background: linear-gradient(#1f1b14, #1f1b14) padding-box, var(--gold-gradient) border-box;
+  color: var(--text-bright);
+}
+
+.studio-banner.is-error {
+  background: rgba(220, 80, 60, 0.14);
+  color: #ffb4a6;
+}
+
+.studio-banner button {
+  flex: none;
+  border: 0;
+  background: none;
+  color: var(--text-bright);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 4px;
+}
+
+/* The player */
+.studio-player {
+  padding: 10px 12px 6px;
+}
+
+.studio-player-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.studio-player-row img {
+  width: 56px;
+  height: 56px;
+  border-radius: 10px;
+  object-fit: cover;
+  flex: none;
+  background: var(--bg-highlight);
+}
+
+.studio-play {
+  width: 56px;
+  height: 56px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--gold-gradient);
+  color: var(--on-primary);
+  cursor: pointer;
+}
+
+.studio-time {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--text-sm);
+  color: var(--text-subdued);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The gold gradient up to where it plays (--played, set by the page) */
+.studio-time input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  margin: 11px 0;
+  border-radius: var(--radius-pill);
+  background: var(--gold-gradient) 0 0 / var(--played, 0%) 100% no-repeat, #3a3a3a;
+  cursor: pointer;
+}
+
+.studio-time input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--gold-gradient);
+  border: 2px solid var(--bg-base);
+}
+
+.studio-time input[type='range']::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--gold-gradient);
+  border: 2px solid var(--bg-base);
+}
+
+.studio-player-row.is-tools {
+  margin-top: 8px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.studio-skips {
+  display: flex;
+  gap: 6px;
+}
+
+.studio-skip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--divider);
+  background: var(--bg-highlight);
+  color: var(--text-base);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.studio-tabs {
+  display: flex;
+  gap: 4px;
+  margin: 6px 12px 0;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-panel);
+}
+
+.studio-tab {
+  flex: 1;
+  padding: 9px 6px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--text-base);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.studio-tab.is-on {
+  background: var(--gold-gradient);
+  color: var(--on-primary);
+  font-weight: 700;
+}
+
+.studio-pane {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 12px 16px;
+}
+
+/* The words */
+.studio-words {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+}
+
+.studio-words textarea {
+  flex: 1;
+  min-height: 220px;
+  width: 100%;
+  resize: none;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--divider);
+  background: #141210;
+  color: var(--text-bright);
+  font-family: var(--font-reading), var(--font-family);
+  font-size: 18px;
+  line-height: 1.9;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.studio-words textarea:focus {
+  outline: none;
+  border-color: transparent;
+  background: linear-gradient(#141210, #141210) padding-box, var(--gold-gradient) border-box;
+}
+
+.studio-words-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.studio-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--divider);
+  background: var(--bg-highlight);
+  color: var(--text-bright);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.studio-btn.is-gold {
+  border-color: transparent;
+  background: var(--gold-gradient);
+  color: var(--on-primary);
+  font-weight: 700;
+}
+
+/* The lines to tap */
+.studio-lines,
+.studio-stamps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.studio-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-bottom: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background: var(--bg-panel);
+  color: var(--text-base);
+  font-family: var(--font-reading), var(--font-family);
+  font-size: 18px;
+  line-height: 1.8;
+  text-align: start;
+  cursor: pointer;
+}
+
+.studio-line-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.studio-line-time {
+  flex: none;
+  font-family: var(--font-family);
+  font-size: var(--text-xs);
+  color: var(--text-subdued);
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-line.is-timed {
+  color: var(--text-bright);
+}
+
+.studio-line.is-sung {
+  background: var(--bg-highlight);
+}
+
+.studio-line.is-sung .studio-line-text {
+  background: var(--gold-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.studio-line.is-next {
+  background: linear-gradient(#1f1b14, #1f1b14) padding-box, var(--gold-gradient) border-box;
+  color: var(--text-bright);
+}
+
+/* «التالي» under the thumb */
+.studio-dock {
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px calc(12px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--divider);
+  background: var(--bg-base);
+}
+
+.studio-undo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 76px;
+  flex: none;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--divider);
+  background: var(--bg-highlight);
+  color: var(--text-bright);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.studio-undo:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.studio-next {
+  flex: 1;
+  min-height: 78px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  position: relative;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--gold-gradient);
+  color: var(--on-primary);
+  font: inherit;
+  font-size: 24px;
+  font-weight: 800;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.studio-next:active {
+  transform: scale(0.98);
+  filter: brightness(1.08);
+}
+
+.studio-next:disabled {
+  opacity: 0.55;
+}
+
+.studio-count {
+  position: absolute;
+  inset-inline-end: 12px;
+  bottom: 8px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  opacity: 0.75;
+}
+
+/* The review */
+.studio-stamps li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.studio-stamps li.is-sung {
+  background: var(--bg-highlight);
+  border-radius: var(--radius-md);
+}
+
+.studio-stamp-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 5px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: linear-gradient(#1f1b14, #1f1b14) padding-box, var(--gold-gradient) border-box;
+  color: var(--text-bright);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.studio-stamp-text {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-reading), var(--font-family);
+  font-size: 16px;
+  line-height: 1.7;
+}
+
+.studio-stamp-tools {
+  display: flex;
+  gap: 2px;
+  flex: none;
+}
+
+.studio-stamp-tools button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--bg-highlight);
+  color: var(--text-base);
+  cursor: pointer;
+}

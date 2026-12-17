@@ -7,8 +7,11 @@
 
 export type LyricLine = { time: number; text: string };
 
-/** Where timed lines came from: the words a person wrote, or (before that stopped) Gemini's hearing */
-export type LyricsSource = 'aligned_from_text' | 'transcribed';
+/**
+ * Where timed lines came from: the words a person wrote, timed by Gemini or by
+ * the admin by hand in the studio (/studio); or (before that stopped) Gemini's hearing
+ */
+export type LyricsSource = 'aligned_from_text' | 'manual' | 'transcribed';
 
 // text: the words written for the track ('' when nobody wrote any: then there
 // is nothing to show, and nothing is asked)
@@ -52,7 +55,7 @@ const asLines = (value: unknown): LyricLine[] =>
     : [];
 
 const asSource = (value: unknown): LyricsSource | null =>
-  value === 'aligned_from_text' || value === 'transcribed' ? value : null;
+  value === 'aligned_from_text' || value === 'manual' || value === 'transcribed' ? value : null;
 
 /** A done answer as the view keeps it; null when it has no line */
 function doneOf(body: { lines?: unknown; source?: unknown; text?: unknown }, kept = false): LyricsState | null {
@@ -126,6 +129,7 @@ export const BLOCKED_SAID: Record<BlockedReason, string> = {
 /** What the lyrics view says of where its lines came from */
 export const SOURCE_SAID: Record<LyricsSource, string> = {
   aligned_from_text: 'مزامنة من نص القصيدة',
+  manual: 'مزامنة يدوية',
   transcribed: 'كُتبت آلياً وقد يقع فيها خطأ',
 };
 

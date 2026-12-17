@@ -3,9 +3,11 @@
 //
 // GET  /api/lyrics?id=123   what there is, for anyone:
 //      200 { status: 'done', lines: [{ time, text }], source, text }
-//          source: 'aligned_from_text' (the words written, timed) or
-//          'transcribed' (written by Gemini from the audio, before that
-//          stopped; kept for those tracks), null if not known
+//          source: 'aligned_from_text' (the words written, timed by Gemini),
+//          'manual' (timed by the admin by hand in the studio,
+//          functions/api/lyrics-timing.js) or 'transcribed' (written by
+//          Gemini from the audio, before that stopped; kept for those
+//          tracks), null if not known
 //      202 { status: 'processing', text }        being timed: ask again in a few seconds
 //      200 { status: 'none' | 'failed', text }   not timed (yet); text: the written words,
 //          '' when nobody wrote any (then there is nothing to show)
@@ -22,7 +24,8 @@
 //
 // POST /api/lyrics { "id": 123, "forceResync": true }   the admin only (403 for
 //      anyone else, whatever the page says): times the words written now
-//      again, even when they were timed or failed. One request per track still:
+//      again, even when they were timed or failed (by hand too: the studio's
+//      lines are replaced by Gemini's). One request per track still:
 //      while one is on its way the answer is 202. If it fails, lines timed
 //      before stay as they were.
 //

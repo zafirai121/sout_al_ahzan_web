@@ -73,6 +73,12 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
     return <>{children}</>;
   }
 
+  // The studio (/studio) is an app of its own, installed apart: none of the
+  // site's bars or player, only who is signed in
+  if (pathname.startsWith('/studio')) {
+    return <AuthProvider>{children}</AuthProvider>;
+  }
+
   return (
     <AuthProvider>
       <PlaylistProvider>

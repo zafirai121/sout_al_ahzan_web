@@ -208,6 +208,28 @@ export function timedLinesOk(lines, units, duration = null) {
   return true;
 }
 
+/** lyrics_sync_source of lines the admin timed by hand (supabase/migrations/add_manual_lyrics_sync.sql) */
+export const MANUAL = 'manual';
+
+/**
+ * Lines the admin timed by hand in the studio (functions/api/lyrics-timing.js)
+ * as they are kept: each { time, text }, its time to a tenth of a second.
+ * null when there are none or too many, or any is not a written line
+ * ([units]), has no time, or goes back in time or past the end of the track
+ * (timedLinesOk).
+ */
+export function manualLines(raw, units, duration = null) {
+  if (!Array.isArray(raw) || !raw.length || raw.length > MAX_LINES) return null;
+  const lines = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || typeof item.text !== 'string') return null;
+    if (typeof item.time !== 'number' || !Number.isFinite(item.time) || item.time < 0) return null;
+    // Rounding keeps the order: times in order stay in order
+    lines.push({ time: Math.round(item.time * 10) / 10, text: item.text });
+  }
+  return timedLinesOk(lines, units, duration) ? lines : null;
+}
+
 // Where a track's file is: in the bucket behind soutalahzan.com (read through
 // the R2 binding), or in Supabase's public storage. Any other address is not
 // fetched: the server never reads a link a user chose.
