@@ -6,8 +6,12 @@
 // name); a track opens with its player on top and its words below:
 //
 //   «الكلمات»   the words, pasted from the web (a Google search is a tap away);
-//               «وقّت بـ Gemini» has Gemini time them all (lib/studio_gemini.ts),
-//               kept for everyone at once and put up for review
+//               «أرسل إلى Gemini» sends the track to be timed in the background
+//               (/api/lyrics-queue), so the admin goes on to the next: it is
+//               found under «جاهزة للمراجعة» when timed. «وقّت الآن وانتظر»
+//               has Gemini time it while the admin waits (lib/studio_gemini.ts);
+//               either way the lines are kept for everyone at once and put up
+//               for review
 //   «التوقيت»   played (sped up if wanted), «التالي» is tapped as each line
 //               starts; a tap on a line stamps that line (a chorus sung again,
 //               a line skipped); «تراجع» takes the last tap back and plays
@@ -23,8 +27,8 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  ArrowRight, Check, ClipboardPaste, Download, Hand, LoaderCircle, Minus, Pause, Play, Plus, RotateCcw, RotateCw, Search, Sparkles, Trash2,
-  Undo2,
+  ArrowRight, Check, ClipboardPaste, Download, Hand, Hourglass, LoaderCircle, Minus, Pause, Play, Plus, RotateCcw, RotateCw, Search, Sparkles,
+  Trash2, Undo2,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { isOwner } from '@/lib/release_settings';
@@ -37,8 +41,8 @@ import {
 } from '@/lib/studio_timing';
 import { GEMINI_SAID, GeminiCalls, GeminiError, timeWithGemini } from '@/lib/studio_gemini';
 import {
-  findTracks, readReciters, readReciterTracks, readStudioTrack, SAVE_SAID, SaveError, saveTiming, StudioReciter, StudioTrack,
-  StudioTrackFull,
+  findTracks, QUEUE_SAID, QUEUE_WHY, QueueEntry, QueueError, QueueState, queueTrack, readQueue, readReciters, readReciterTracks,
+  readStudioTrack, readTracks, SAVE_SAID, SaveError, saveTiming, StudioReciter, StudioTrack, StudioTrackFull, unqueue,
 } from '@/lib/studio_data';
 import { matchesArabic } from '@/utils/arabic_search';
 import { formatDuration } from '@/utils/data_mapper';
@@ -94,6 +98,11 @@ function readSpeed(): Speed {
 }
 
 const token = async () => (await supabase.auth.getSession()).data.session?.access_token ?? '';
+
+// Whether the track open now was opened from the list here (back goes back to
+// it, where it was), or straight from a link (back opens the list instead of
+// leaving the studio)
+let openedFromList = false;
 
 // Gemini's timing, through the site's own lyrics calls
 const GEMINI_CALLS: GeminiCalls = {
@@ -203,6 +212,36 @@ function Home() {
   const [query, setQuery] = useState('');
   const [found, setFound] = useState<{ q: string; list: StudioTrack[] } | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
+  const [queue, setQueue] = useState<{ entries: QueueEntry[]; tracks: Map<number, StudioTrack> } | null>(null);
+  const [queueRound, setQueueRound] = useState(0);
+
+  // The tracks sent to Gemini: read as the studio opens and comes back to the
+  // screen, and every minute while some still wait
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      const entries = await readQueue(await token());
+      if (!live || !entries) return;
+      const tracks = await readTracks(entries.map((e) => e.id)).catch(() => [] as StudioTrack[]);
+      if (live) setQueue({ entries, tracks: new Map(tracks.map((t) => [t.id, t])) });
+    })();
+    return () => {
+      live = false;
+    };
+  }, [queueRound]);
+  const waiting = queue?.entries.filter((e) => e.state === 'waiting').length ?? 0;
+  useEffect(() => {
+    const again = () => {
+      if (document.visibilityState === 'visible') setQueueRound((n) => n + 1);
+    };
+    document.addEventListener('visibilitychange', again);
+    const timer = waiting ? window.setInterval(again, 60 * 1000) : 0;
+    return () => {
+      document.removeEventListener('visibilitychange', again);
+      if (timer) window.clearInterval(timer);
+    };
+  }, [waiting]);
+  const queuedAs = useMemo(() => new Map(queue?.entries.map((e) => [e.id, e.state]) ?? []), [queue]);
 
   useEffect(() => {
     let live = true;
@@ -246,7 +285,10 @@ function Home() {
     setPicked(r.id);
     store.set(RECITER_KEY, String(r.id));
   };
-  const open = (t: StudioTrack) => router.push(`/studio?track=${t.id}`);
+  const open = (t: StudioTrack) => {
+    openedFromList = true;
+    router.push(`/studio?track=${t.id}`);
+  };
 
   const shownReciters = useMemo(
     () => (reciters && q ? reciters.filter((r) => matchesArabic(r.name, q)) : reciters),
@@ -279,6 +321,31 @@ function Home() {
             aria-label="ابحث عن رادود أو قصيدة"
           />
         </label>
+
+        {queue && !searching ? (
+          <section className="studio-queue" aria-label="المرسلة إلى Gemini">
+            {QUEUE_GROUPS.map(({ state, label, hint }) => {
+              const group = queue.entries.filter((e) => e.state === state && queue.tracks.has(e.id));
+              if (!group.length) return null;
+              return (
+                <div key={state} className={`studio-queue-group is-${state}`}>
+                  <div className="studio-tracks-head">
+                    <h2>{label}</h2>
+                    <span>{ar.format(group.length)}</span>
+                  </div>
+                  {hint ? <p className="studio-hint">{hint}</p> : null}
+                  <ul className="studio-track-list">
+                    {group.map((e) => (
+                      <li key={e.id}>
+                        <TrackRow track={queue.tracks.get(e.id)!} withReciter onOpen={open} chip={<QueueChip state={e.state} />} />
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })}
+          </section>
+        ) : null}
 
         <section aria-label="الرواديد">
           {failed ? (
@@ -337,21 +404,14 @@ function Home() {
             <p className="studio-note">لا مقاطع هنا.</p>
           ) : (
             <ul className="studio-track-list">
-              {filtered.map((t) => (
-                <li key={t.id}>
-                  <button type="button" className="studio-track" onClick={() => open(t)}>
-                    <img src={thumb(t.image, 52) || COVER_PLACEHOLDER} alt="" loading="lazy" width={52} height={52} />
-                    <span className="studio-track-text">
-                      <span className="studio-track-title">{t.title}</span>
-                      <span className="studio-track-meta">
-                        {searching && t.reciter ? <span>{t.reciter}</span> : null}
-                        {formatDuration(t.duration) ? <span dir="ltr">{formatDuration(t.duration)}</span> : null}
-                      </span>
-                    </span>
-                    <TimedChip timed={t.timed} />
-                  </button>
-                </li>
-              ))}
+              {filtered.map((t) => {
+                const state = queuedAs.get(t.id);
+                return (
+                  <li key={t.id}>
+                    <TrackRow track={t} withReciter={searching} onOpen={open} chip={state ? <QueueChip state={state} /> : <TimedChip timed={t.timed} />} />
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>
@@ -359,6 +419,34 @@ function Home() {
       </div>
     </div>
   );
+}
+
+const QUEUE_GROUPS: { state: QueueState; label: string; hint?: string }[] = [
+  { state: 'done', label: 'جاهزة للمراجعة' },
+  { state: 'waiting', label: 'بانتظار Gemini', hint: 'يوقّتها Gemini في الخلفية واحداً بعد الآخر، خلال دقائق من إرسالها.' },
+  { state: 'failed', label: 'تعذّر توقيتها' },
+];
+
+function TrackRow({ track, withReciter, onOpen, chip }: { track: StudioTrack; withReciter: boolean; onOpen: (t: StudioTrack) => void; chip: React.ReactNode }) {
+  return (
+    <button type="button" className="studio-track" onClick={() => onOpen(track)}>
+      <img src={thumb(track.image, 52) || COVER_PLACEHOLDER} alt="" loading="lazy" width={52} height={52} />
+      <span className="studio-track-text">
+        <span className="studio-track-title">{track.title}</span>
+        <span className="studio-track-meta">
+          {withReciter && track.reciter ? <span>{track.reciter}</span> : null}
+          {formatDuration(track.duration) ? <span dir="ltr">{formatDuration(track.duration)}</span> : null}
+        </span>
+      </span>
+      {chip}
+    </button>
+  );
+}
+
+function QueueChip({ state }: { state: QueueState }) {
+  if (state === 'done') return <span className="studio-timed is-ready">جاهزة</span>;
+  if (state === 'failed') return <span className="studio-timed is-failed">تعذّر</span>;
+  return <span className="studio-timed is-waiting">بالانتظار</span>;
 }
 
 function TimedChip({ timed }: { timed: StudioTrack['timed'] }) {
@@ -388,6 +476,10 @@ function Editor({ id }: { id: number }) {
   const [gemini, setGemini] = useState<GeminiState>(null);
   const [waited, setWaited] = useState(0);
   const working = gemini?.status === 'working';
+  // Sent to Gemini to be timed in the background: how it stands (null: not sent)
+  const [queued, setQueued] = useState<QueueEntry | null>(null);
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState<'' | QueueError>('');
 
   const audio = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
@@ -438,6 +530,11 @@ function Editor({ id }: { id: number }) {
         setTab(!units.length ? 'words' : draft ? 'timing' : first.length ? 'review' : 'words');
       })
       .catch(() => live && setTrack('failed'));
+    token()
+      .then(readQueue)
+      .then((entries) => {
+        if (live && entries) setQueued(entries.find((e) => e.id === id) ?? null);
+      });
     return () => {
       live = false;
     };
@@ -691,8 +788,47 @@ function Editor({ id }: { id: number }) {
     setDirty(false);
     setRestored(false);
     setGemini(null);
+    setQueued(null);
     setSaved('ok');
     setTrack((t) => (t && typeof t === 'object' ? { ...t, timed: 'manual', lyrics: words.text, lines: result.lines } : t));
+  };
+
+  // Sent to Gemini to be timed in the background: the admin goes on to the
+  // next track meanwhile, and finds this one under «جاهزة للمراجعة»
+  const sendToGemini = async () => {
+    if (typeof track !== 'object' || !track || working || sending) return;
+    if (words.problem) {
+      setTab('words');
+      return setSaved(words.problem === 'text too long' ? 'long' : 'short');
+    }
+    if (current.current.length && !window.confirm('سيستبدل Gemini توقيت السطور الحالي حين يصل دوره. هل ترسله؟')) return;
+    const text = words.text;
+    const newText = text !== studioWords(track.lyrics).text;
+    setSaved('');
+    setNote('');
+    setGemini(null);
+    setSent('');
+    setSending(true);
+    const result = await queueTrack(await token(), id, text);
+    setSending(false);
+    if (!result.ok) return setSent(result.error);
+    // As the track is kept now: the words sent, and the lines timed for them unless they are new
+    const fresh = stampsOf(newText ? [] : track.lines, studioWords(text).units);
+    current.current = fresh;
+    setStamps(fresh);
+    setHistory([]);
+    setDirty(false);
+    setRestored(false);
+    store.drop(draftKey(id));
+    if (newText) setTrack((t) => (t && typeof t === 'object' ? { ...t, lyrics: text, lines: [], timed: null } : t));
+    setQueued({ id, state: 'waiting', at: result.at });
+  };
+
+  // Off the list: sent by mistake, or Gemini's lines looked over and right
+  const takeOff = async (thenBack: boolean) => {
+    if (!(await unqueue(await token(), id))) return setSent('unavailable');
+    setQueued(null);
+    if (thenBack) back();
   };
 
   // Gemini times the words written; its lines are kept for everyone at once,
@@ -729,11 +865,17 @@ function Editor({ id }: { id: number }) {
     setTrack((t) => (t && typeof t === 'object' ? { ...t, timed: 'aligned_from_text', lyrics: sent, lines: result.lines } : t));
     setGemini({ status: 'ok', lines: fresh.length });
     setTab('review');
+    // Timed here: nothing more for the background to do
+    if (queued) {
+      setQueued(null);
+      unqueue(await token(), id);
+    }
   };
 
   const back = () => {
-    if (window.history.length > 1) router.back();
+    if (openedFromList) router.back();
     else router.replace('/studio');
+    openedFromList = false;
   };
 
   if (track === null || track === 'missing' || track === 'failed') {
@@ -783,6 +925,41 @@ function Editor({ id }: { id: number }) {
             : GEMINI_SAID[gemini.error]}
           <button type="button" onClick={() => setGemini(null)}>حسناً</button>
         </p>
+      ) : null}
+      {sent ? (
+        <p className="studio-banner is-error" role="alert">
+          {QUEUE_SAID[sent]}
+          <button type="button" onClick={() => setSent('')}>حسناً</button>
+        </p>
+      ) : null}
+      {queued?.state === 'waiting' ? (
+        <div className="studio-banner is-working is-stacked" role="status">
+          <span className="studio-banner-text">
+            <Hourglass size={18} aria-hidden="true" />
+            <span>أُرسل إلى Gemini، ويوقّته في الخلفية خلال دقائق. انتقل إلى مقطع آخر إن شئت، وستجده في «جاهزة للمراجعة».</span>
+          </span>
+          <span className="studio-banner-actions">
+            <button type="button" onClick={back}>إلى المقاطع</button>
+            <button type="button" onClick={() => takeOff(false)}>ألغِ الإرسال</button>
+          </span>
+        </div>
+      ) : queued?.state === 'done' && !gemini ? (
+        <div className="studio-banner is-ok is-stacked" role="status">
+          <span>
+            {`وقّت Gemini ${queued.lines ? lineCount(queued.lines, ar.format) : 'السطور'} في الخلفية، وتظهر الآن في الموقع والتطبيقات. راجعها: شغّل المقطع وتابع السطر المضيء، وأصلح ما بدأ في غير وقته ثم اضغط «حفظ».`}
+          </span>
+          <span className="studio-banner-actions">
+            <button type="button" className="studio-btn is-gold" onClick={() => takeOff(true)}><Check size={16} aria-hidden="true" /> التوقيت صحيح</button>
+          </span>
+        </div>
+      ) : queued?.state === 'failed' ? (
+        <div className="studio-banner is-error is-stacked" role="alert">
+          <span>{QUEUE_WHY[queued.why ?? 'unavailable']}</span>
+          <span className="studio-banner-actions">
+            <button type="button" onClick={sendToGemini} disabled={sending || working}>أعد الإرسال</button>
+            <button type="button" onClick={() => takeOff(false)}>أزِله من القائمة</button>
+          </span>
+        </div>
       ) : null}
       {restored ? (
         <p className="studio-banner" role="status">
@@ -882,9 +1059,16 @@ function Editor({ id }: { id: number }) {
           {raw.trim() && words.problem ? <p className="studio-banner is-error" role="alert">النص قصير جداً. اكتب كلمات القصيدة كاملة.</p> : null}
           {units.length ? (
             <>
-              <TimeButtons onGemini={askGemini} onHand={() => setTab('timing')} working={working} />
+              <TimeButtons
+                onSend={sendToGemini}
+                onNow={askGemini}
+                onHand={() => setTab('timing')}
+                working={working}
+                sending={sending}
+                waiting={queued?.state === 'waiting'}
+              />
               <p className="studio-hint">
-                Gemini يسمع المقطع ويوقّت كل الأسطر في دقيقة أو أكثر، ثم تراجعها. وفي التوقيت اليدوي تضغط «التالي» عند بداية كل سطر.
+                «أرسل إلى Gemini»: يوقّت المقطع في الخلفية خلال دقائق وتنتقل أنت إلى مقطع آخر، ثم تجده في «جاهزة للمراجعة». وفي التوقيت اليدوي تضغط «التالي» عند بداية كل سطر.
               </p>
             </>
           ) : null}
@@ -992,7 +1176,14 @@ function Editor({ id }: { id: number }) {
             <div className="studio-note">
               <p>{units.length ? 'لا توقيت بعد.' : 'لا كلمات لهذا المقطع بعد.'}</p>
               {units.length ? (
-                <TimeButtons onGemini={askGemini} onHand={() => setTab('timing')} working={working} />
+                <TimeButtons
+                  onSend={sendToGemini}
+                  onNow={askGemini}
+                  onHand={() => setTab('timing')}
+                  working={working}
+                  sending={sending}
+                  waiting={queued?.state === 'waiting'}
+                />
               ) : (
                 <button type="button" className="studio-btn is-gold" onClick={() => setTab('words')}>أضف الكلمات</button>
               )}
@@ -1004,16 +1195,31 @@ function Editor({ id }: { id: number }) {
   );
 }
 
-/** The two ways to time the words: Gemini's, or by hand */
-function TimeButtons({ onGemini, onHand, working }: { onGemini: () => void; onHand: () => void; working: boolean }) {
+/**
+ * The ways to time the words: sent to Gemini (timed in the background while
+ * the admin goes on), by hand, or Gemini's now while the admin waits
+ */
+function TimeButtons({ onSend, onNow, onHand, working, sending, waiting }: {
+  onSend: () => void;
+  onNow: () => void;
+  onHand: () => void;
+  working: boolean;
+  sending: boolean;
+  waiting: boolean;
+}) {
   return (
-    <div className="studio-time-ways">
-      <button type="button" className="studio-btn is-gold" onClick={onGemini} disabled={working}>
-        {working ? <LoaderCircle size={16} className="studio-spin" aria-hidden="true" /> : <Sparkles size={16} aria-hidden="true" />}
-        {working ? 'Gemini يوقّت…' : 'وقّت بـ Gemini'}
-      </button>
-      <button type="button" className="studio-btn" onClick={onHand} disabled={working}>
-        <Hand size={16} aria-hidden="true" /> توقيت يدوي
+    <div className="studio-time-block">
+      <div className="studio-time-ways">
+        <button type="button" className="studio-btn is-gold" onClick={onSend} disabled={working || sending || waiting}>
+          {sending ? <LoaderCircle size={16} className="studio-spin" aria-hidden="true" /> : waiting ? <Hourglass size={16} aria-hidden="true" /> : <Sparkles size={16} aria-hidden="true" />}
+          {sending ? 'جارٍ الإرسال…' : waiting ? 'بانتظار Gemini' : 'أرسل إلى Gemini'}
+        </button>
+        <button type="button" className="studio-btn" onClick={onHand} disabled={working}>
+          <Hand size={16} aria-hidden="true" /> توقيت يدوي
+        </button>
+      </div>
+      <button type="button" className="studio-link" onClick={onNow} disabled={working || sending}>
+        {working ? <><LoaderCircle size={14} className="studio-spin" aria-hidden="true" /> Gemini يوقّت الآن…</> : 'أو وقّت الآن وانتظر النتيجة هنا'}
       </button>
     </div>
   );

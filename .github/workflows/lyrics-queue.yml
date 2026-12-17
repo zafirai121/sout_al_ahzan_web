@@ -1,0 +1,47 @@
+name: Lyrics queue
+
+# The tracks the admin sent to Gemini from the studio (/studio) to be timed in
+# the background: timed one after another, the first sent first, every five
+# minutes and by hand (functions/api/lyrics-queue-run.js). It proves who it is
+# with GitHub's OpenID Connect token; no secret is kept here or on the site.
+# A round with nothing waiting ends in seconds.
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: lyrics-queue
+  cancel-in-progress: false
+
+jobs:
+  time:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Time the waiting tracks
+        env:
+          RUN_URL: https://web.soutalahzan.com/api/lyrics-queue-run
+          AUDIENCE: soutalahzan-lyrics-queue
+        run: |
+          set -uo pipefail
+          stop_at=$(( $(date +%s) + 50 * 60 ))
+          for round in $(seq 1 40); do
+            # GitHub's token lasts minutes: a fresh one for each track
+            token=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" | jq -r '.value')
+            if [ -z "$token" ] || [ "$token" = null ]; then echo "::error::no OpenID Connect token"; exit 1; fi
+            # Empty lines while Gemini is at it, then one line of JSON
+            answer=$(curl -sS --max-time 1500 -X POST -H "Authorization: Bearer $token" "$RUN_URL" | grep -v '^[[:space:]]*$' | tail -n 1)
+            echo "round $round: $answer"
+            # The site down a moment: tried again on the next round (no failure mail every five minutes)
+            if ! echo "$answer" | jq -e 'type == "object"' >/dev/null 2>&1; then echo "::warning::no answer from the site"; exit 0; fi
+            # Refused or not set up: a failure, to be seen
+            if echo "$answer" | jq -e 'has("error")' >/dev/null; then echo "::error::$answer"; exit 1; fi
+            [ "$(echo "$answer" | jq -r '.next')" = true ] || break
+            [ "$(date +%s)" -lt "$stop_at" ] || break
+          done

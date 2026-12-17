@@ -4,7 +4,8 @@
 // (kept as plain text, cloudflare/lyrics_submit.js) and its timed lines these,
 // each a line of [text] (cloudflare/lyrics.js lyricUnits), in the order sung.
 // lyrics_sync_source 'manual': Gemini does not time them again
-// (functions/api/lyrics.js gives them as they are), unless the admin asks it to.
+// (functions/api/lyrics.js gives them as they are), unless the admin asks it to;
+// a track sent to Gemini's queue (functions/api/lyrics-queue.js) is taken off it.
 //
 //   200 { status: 'done', lines, source: 'manual', text }
 //   400 invalid id / text too short / text too long / bad lines (a line not in
@@ -15,6 +16,7 @@ import { json, getCaller, db } from '../../cloudflare/server-api.js';
 import { isValidId } from '../../cloudflare/seo.js';
 import { cleanLyricsText, textProblem } from '../../cloudflare/lyrics_submit.js';
 import { MANUAL, durationSeconds, lyricUnits, manualLines } from '../../cloudflare/lyrics.js';
+import { dropEntry } from '../../cloudflare/lyrics_queue.js';
 
 export async function onRequestPost({ request, env }) {
   if (!env.SUPABASE_SERVICE_ROLE_KEY) return json({ error: 'server not configured' }, 500);
@@ -60,5 +62,7 @@ export async function onRequestPost({ request, env }) {
     return json({ error: 'database update failed' }, 502);
   }
   if (!(await saved.json()).length) return json({ error: 'track not found' }, 404);
+  // Timed by hand: off the studio's queue for Gemini (cloudflare/lyrics_queue.js), if it was there
+  if (env.R2) await dropEntry(env.R2, id).catch(() => {});
   return json({ status: 'done', lines, source: MANUAL, text });
 }

@@ -378,10 +378,12 @@ test('theStudioOffersGeminiAndTimingByHand', () => {
   // Asked before what was timed is replaced; then put up for review
   assert.match(page, /current\.current\.length && !window\.confirm\('سيستبدل Gemini توقيت السطور الحالي\. هل تتابع؟'\)/);
   assert.match(page, /setGemini\(\{ status: 'ok', lines: fresh\.length \}\);\s*setTab\('review'\);/);
-  // Both ways, on the words and in an empty review
-  assert.equal(page.match(/<TimeButtons /g).length, 2);
-  assert.match(page, /'وقّت بـ Gemini'/);
+  // Every way, on the words and in an empty review: sent to Gemini (the first), by hand, or now while waiting
+  assert.equal(page.match(/<TimeButtons\s/g).length, 2);
+  assert.equal(page.match(/onSend=\{sendToGemini\}\s+onNow=\{askGemini\}/g).length, 2);
+  assert.match(page, /'أرسل إلى Gemini'/);
   assert.match(page, /توقيت يدوي/);
+  assert.match(page, /'أو وقّت الآن وانتظر النتيجة هنا'/);
   // Nothing saved or changed by hand while Gemini works
   assert.match(page, /disabled=\{saving \|\| working \|\|/);
   assert.match(page, /if \(changed === was \|\| busy\.current\) return;/);

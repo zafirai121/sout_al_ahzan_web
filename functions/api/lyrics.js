@@ -104,7 +104,16 @@ export async function onRequestPost({ request, env }) {
   // Timing again what was timed: the admin's, as the server knows the caller
   const force = body.forceResync === true;
   if (force && !caller.isAdmin) return json({ error: 'admin only' }, 403);
+  return timeTrack(env, id, caller, force);
+}
 
+/**
+ * Times track [id]'s written words now, for [caller] ({ uid, isAdmin }, as
+ * the server knows them); [force]: timed again even when they were (the
+ * admin's). Answers as POST above. The tracks the admin sends to Gemini from
+ * the studio are timed through here too (functions/api/lyrics-queue-run.js).
+ */
+export async function timeTrack(env, id, caller, force = false) {
   const found = await db(env, `audio_library?id=eq.${id}&select=status,user_id,file_url,duration,${COLUMNS}`);
   if (!found.ok) {
     console.error('lyrics: read failed', found.status);
@@ -151,7 +160,8 @@ export async function onRequestPost({ request, env }) {
     return json({ error: 'database update failed' }, 502);
   }
   if (!(await locked.json()).length) return json({ status: 'processing', text }, 202);
-  await noteLyricsRequest(env.R2, caller.uid, id, now);
+  // Counted against the day's requests; the admin's (the studio's queue too) leave the listeners' share whole
+  if (!caller.isAdmin) await noteLyricsRequest(env.R2, caller.uid, id, now);
 
   // From here the lock is always given back: done, failed, or free to try again
   const release = (fields) =>

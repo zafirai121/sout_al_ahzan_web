@@ -909,3 +909,106 @@ button.studio-stamp-text {
   background-clip: text;
   color: transparent;
 }
+
+/* ─── Sent to Gemini, timed in the background ─────────────────────────── */
+
+.studio-queue {
+  margin: 4px 0 14px;
+}
+
+.studio-queue-group + .studio-queue-group {
+  margin-top: 10px;
+}
+
+.studio-queue .studio-hint {
+  margin: -4px 0 8px;
+}
+
+.studio-timed.is-ready {
+  border-color: transparent;
+  background: var(--gold-gradient);
+  color: var(--on-primary);
+  font-weight: 700;
+}
+
+.studio-timed.is-waiting {
+  border-color: transparent;
+  background: linear-gradient(#1f1b14, #1f1b14) padding-box, var(--gold-gradient) border-box;
+  color: var(--text-base);
+}
+
+.studio-timed.is-failed {
+  border-color: rgba(220, 80, 60, 0.5);
+  color: #ffb4a6;
+}
+
+/* A banner with its own buttons under its words */
+.studio-banner.is-stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.studio-banner-text {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.studio-banner-text svg {
+  flex: none;
+  margin-top: 3px;
+}
+
+.studio-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+}
+
+.studio-banner-actions button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.studio-banner .studio-banner-actions .studio-btn {
+  text-decoration: none;
+  padding: 8px 16px;
+  color: var(--on-primary);
+}
+
+.studio-time-block {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.studio-note .studio-time-block {
+  max-width: 420px;
+  margin: 0 auto;
+}
+
+/* The way to wait for Gemini here: a quiet link under the two buttons */
+.studio-link {
+  display: inline-flex;
+  align-self: center;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 0;
+  background: none;
+  color: var(--text-subdued);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.studio-link:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
