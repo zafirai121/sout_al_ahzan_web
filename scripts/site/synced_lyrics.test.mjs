@@ -5,7 +5,9 @@ import {
   PER_DAY, PROMPT, UNIT_BREAKS, LyricsError, alignLyrics, audioMime, audioSource, cleanLines, durationSeconds,
   generateRequest, linesMatch, lyricUnits, noteLyricsRequest, overLyricsLimit, parseClock, promptFor, textKey, tooLong,
 } from '../../cloudflare/lyrics.js';
-import { activeLine } from '../../src/lib/synced_lyrics.ts';
+import { activeLine, lyricsSearchUrl } from '../../src/lib/synced_lyrics.ts';
+import { MAX_TEXT, SUBMITS_PER_DAY, cleanLyricsText, cleanSourceUrl, textProblem } from '../../cloudflare/lyrics_submit.js';
+import { timedLinesOk } from '../../cloudflare/lyrics.js';
 
 const root = new URL('../../', import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
@@ -270,10 +272,12 @@ test('aSignedInListenerGetsTheWrittenWordsTimedAndKept', async () => {
   const res = await post(w.env);
   assert.equal(res.status, 200);
   const lines = [{ time: 3, text: 'يا حسين' }, { time: 9, text: 'يا مظلوم' }, { time: 15, text: 'يا حسين' }];
-  assert.deepEqual(await res.json(), { status: 'done', lines });
+  const done = { status: 'done', lines, source: 'aligned_from_text', text: POEM };
+  assert.deepEqual(await res.json(), done);
   assert.equal(row.lyrics_status, 'done');
   assert.deepEqual(row.synced_lyrics, lines);
-  // The written words are never touched
+  // Timed from the words written: said so, and the written words are never touched
+  assert.equal(row.lyrics_sync_source, 'aligned_from_text');
   assert.equal(row.lyrics, POEM);
   assert.equal(w.patches.some((p) => 'lyrics' in p.fields), false);
   assert.equal(w.patches[0].fields.lyrics_status, 'processing');
@@ -284,7 +288,7 @@ test('aSignedInListenerGetsTheWrittenWordsTimedAndKept', async () => {
   assert.equal([...w.r2.keys.keys()].filter((k) => k.startsWith('lyrics/')).length, 2);
   // And read by anyone after
   const got = await onRequestGet({ request: new Request('https://x/api/lyrics?id=1') });
-  assert.deepEqual(await got.json(), { status: 'done', lines });
+  assert.deepEqual(await got.json(), done);
   assert.equal(got.headers.get('cache-control'), 'no-store');
 });
 
@@ -309,7 +313,7 @@ test('changedWordsAreTimedAgain', async () => {
   const w = world({ row, gemini: { answer: [{ time: '00:04', line: 2 }] } });
   // 'يا مظلوم' is no longer written: those lines are not shown
   assert.deepEqual(await getLyrics(), { status: 'none', text: 'يا حسين\nيا عباس' });
-  assert.deepEqual(await (await post(w.env)).json(), { status: 'done', lines: [{ time: 4, text: 'يا عباس' }] });
+  assert.deepEqual(await (await post(w.env)).json(), { status: 'done', lines: [{ time: 4, text: 'يا عباس' }], source: 'aligned_from_text', text: 'يا حسين\nيا عباس' });
   // Taken only as it was read
   assert.match(w.patches[0].url, /lyrics_status=eq\.done&lyrics_updated_at=eq\.2026-12-01T00:00:00\.000\+00:00/);
 });
@@ -380,4 +384,316 @@ test('theDailyLimitIsSaid', async () => {
 test('noKeyNoWork', async () => {
   const w = world({ row: baseRow() });
   assert.equal((await post({ ...w.env, GEMINI_API_KEY: '' })).status, 500);
+});
+
+// ---------- Where the lines came from, and the admin's timing again ----------
+
+const ADMIN = { id: 'a1', app_metadata: { role: 'admin' } };
+const postBody = (env, body, token = 't') =>
+  onRequestPost({ env, request: new Request('https://x/api/lyrics', { method: 'POST', headers: token ? { authorization: `Bearer ${token}` } : {}, body: JSON.stringify(body) }) });
+const TIMED = [{ time: 3, text: 'يا حسين' }, { time: 9, text: 'يا مظلوم' }];
+const timedRow = (source = 'aligned_from_text') => ({ ...baseRow(), lyrics_status: 'done', synced_lyrics: TIMED, lyrics_sync_source: source, lyrics_updated_at: '2026-12-01T00:00:00.000+00:00' });
+
+test('wordsWrittenFromTheAudioBeforeAreSaidToBe', async () => {
+  world({ row: timedRow('transcribed') });
+  assert.deepEqual(await getLyrics(), { status: 'done', lines: TIMED, source: 'transcribed', text: POEM });
+  // Timed before the column was there: not known
+  world({ row: { ...timedRow(), lyrics_sync_source: undefined } });
+  assert.equal((await getLyrics()).source, null);
+});
+
+test('noWordsWrittenNothingIsWrittenFromTheAudio', async () => {
+  const row = { ...baseRow(), lyrics: '' };
+  const w = world({ row, caller: ADMIN, gemini: { answer: [{ time: '00:03', line: 1 }] } });
+  // Not even for the admin, nor when forced: there is nothing to time
+  for (const body of [{ id: 1 }, { id: 1, forceResync: true }]) {
+    const res = await postBody(w.env, body);
+    assert.equal(res.status, 422);
+  }
+  assert.equal(w.g.calls.length, 0);
+  assert.equal(row.lyrics, '');
+  assert.equal(row.lyrics_sync_source, undefined);
+});
+
+test('onlyTheAdminMayTimeAgain', async () => {
+  // A listener asking to force: refused, whatever the page sent
+  const row = timedRow();
+  const w = world({ row, gemini: { answer: [{ time: '00:05', line: 1 }] } });
+  const refused = await postBody(w.env, { id: 1, forceResync: true });
+  assert.equal(refused.status, 403);
+  assert.deepEqual(await refused.json(), { error: 'admin only' });
+  assert.equal(w.g.calls.length, 0);
+  assert.deepEqual(row.synced_lyrics, TIMED);
+  // Without force a timed track is said as it is
+  assert.deepEqual((await (await postBody(w.env, { id: 1 })).json()).lines, TIMED);
+  assert.equal(w.g.calls.length, 0);
+
+  // The admin: timed again from the words written now
+  const again = timedRow('transcribed');
+  const a = world({ row: again, caller: ADMIN, gemini: { answer: [{ time: '00:05', line: 1 }, { time: '00:11', line: 2 }] } });
+  const res = await postBody(a.env, { id: 1, forceResync: true });
+  assert.equal(res.status, 200);
+  const lines = [{ time: 5, text: 'يا حسين' }, { time: 11, text: 'يا مظلوم' }];
+  assert.deepEqual(await res.json(), { status: 'done', lines, source: 'aligned_from_text', text: POEM });
+  assert.deepEqual(again.synced_lyrics, lines);
+  assert.equal(again.lyrics_sync_source, 'aligned_from_text');
+  assert.equal(again.lyrics, POEM);
+  // Taken only as it was read
+  assert.match(a.patches[0].url, /lyrics_status=eq\.done&lyrics_updated_at=eq\./);
+});
+
+test('timingAgainStillOneRequestAtATimeAndAFailureKeepsTheLines', async () => {
+  const busy = { ...timedRow(), lyrics_status: 'processing', lyrics_updated_at: new Date().toISOString() };
+  const w = world({ row: busy, caller: ADMIN });
+  assert.equal((await postBody(w.env, { id: 1, forceResync: true })).status, 202);
+  assert.equal(w.g.calls.length, 0);
+
+  // Refused by Gemini, or busy: the lines timed before stay
+  for (const gemini of [{ finishReason: 'RECITATION' }, { status: 429 }]) {
+    const row = timedRow();
+    const a = world({ row, caller: ADMIN, gemini });
+    const res = await postBody(a.env, { id: 1, forceResync: true });
+    const body = await res.json();
+    assert.equal(body.status, 'done');
+    assert.deepEqual(body.lines, TIMED);
+    assert.ok(body.error);
+    assert.equal(row.lyrics_status, 'done');
+    assert.deepEqual(row.synced_lyrics, TIMED);
+  }
+});
+
+test('timedLinesAreCheckedAsTheyAreKept', () => {
+  const units = ['يا حسين', 'يا مظلوم'];
+  assert.equal(timedLinesOk([{ time: 0, text: 'يا حسين' }, { time: 9, text: 'يا مظلوم' }, { time: 9, text: 'يا حسين' }], units, 250), true);
+  assert.equal(timedLinesOk([], units), false);
+  assert.equal(timedLinesOk([{ time: 9, text: 'يا حسين' }, { time: 3, text: 'يا مظلوم' }], units), false, 'times going back');
+  assert.equal(timedLinesOk([{ time: 3, text: 'كلمات لم تُكتب' }], units), false, 'a line not written');
+  assert.equal(timedLinesOk([{ time: 300, text: 'يا حسين' }], units, 250), false, 'past the end');
+  assert.equal(timedLinesOk([{ time: -1, text: 'يا حسين' }], units), false);
+  assert.equal(timedLinesOk([{ time: Number.NaN, text: 'يا حسين' }], units), false);
+  assert.equal(timedLinesOk([{ time: '3', text: 'يا حسين' }], units), false);
+  // The batch script checks the same
+  assert.match(read('scripts/batch_lyrics.py'), /def timed_lines_ok\(lines, units, duration=None\)/);
+  assert.match(read('scripts/batch_lyrics.py'), /"lyrics_sync_source": "aligned_from_text"/);
+  assert.match(read('scripts/batch_lyrics.py'), /--force/);
+});
+
+// ---------- Words sent by listeners, and the admin's review ----------
+
+test('sentWordsAreKeptAsPlainText', () => {
+  assert.equal(cleanLyricsText('<p><b>يا حسينُ</b>   يا مظلوم</p><p>لبيك<br/>يا حسين</p>'), 'يا حسينُ   يا مظلوم\nلبيك\nيا حسين');
+  // An escaped tag is taken away too; what is left is only text
+  assert.equal(cleanLyricsText('يا حسين &lt;script&gt;alert(1)&lt;/script&gt;'), 'يا حسين alert(1)');
+  assert.equal(cleanLyricsText('<img src=x onerror="alert(1)">يا عباس'), 'يا عباس');
+  // Spaces: single, but three or more (between the halves of a verse) stay a break
+  assert.equal(cleanLyricsText('  يا  حسين      يا مظلوم  \r\n\r\n\r\n\r\nيا *** عباس\t'), 'يا حسين   يا مظلوم\n\nيا *** عباس');
+  assert.deepEqual(lyricUnits(cleanLyricsText('يا  حسين      يا مظلوم')), ['يا حسين', 'يا مظلوم']);
+  // Diacritics stay as written; control characters go
+  assert.equal(cleanLyricsText('أَنا\u0000 دَوم\u0007'), 'أَنا دَوم');
+  assert.equal(cleanLyricsText(42), '');
+  assert.equal(textProblem(cleanLyricsText('<b> </b>  ')), 'text too short');
+  assert.equal(textProblem('١٢٣٤٥٦٧٨٩٠١٢'), 'text too short', 'no letter at all');
+  assert.equal(textProblem('يا حسين يا مظلوم'), null);
+  assert.equal(textProblem('ي'.repeat(MAX_TEXT + 1)), 'text too long');
+});
+
+test('onlyAWebLinkIsKeptAsTheSource', () => {
+  assert.equal(cleanSourceUrl('https://example.com/كلمات?x=1'), 'https://example.com/%D9%83%D9%84%D9%85%D8%A7%D8%AA?x=1');
+  assert.equal(cleanSourceUrl('  http://example.com/a  '), 'http://example.com/a');
+  for (const none of [undefined, null, '', '   ']) assert.equal(cleanSourceUrl(none), null);
+  for (const bad of ['javascript:alert(1)', 'JAVASCRIPT:alert(1)', ' javascript:alert(1)', 'data:text/html,<b>x</b>', 'file:///etc/passwd',
+    'ftp://example.com/a', 'https://exa mple.com', '//example.com/a', 'example.com', 'https://', 42, `https://example.com/${'a'.repeat(1000)}`]) {
+    assert.equal(cleanSourceUrl(bad), undefined, String(bad));
+  }
+});
+
+test('theWebSearchAsksForTheTrackAndTheReciter', () => {
+  const url = lyricsSearchUrl('يا  حسين & يا عباس?', 'باسم الكربلائي #1');
+  assert.ok(url.startsWith('https://www.google.com/search?q='));
+  assert.doesNotMatch(url.split('?q=')[1], /[\s\u0600-\u06FF&#?]/u, 'nothing left unencoded in the query');
+  const q = new URL(url).searchParams.get('q');
+  assert.equal(q, 'كلمات يا حسين & يا عباس? باسم الكربلائي #1');
+  assert.equal(url.split('?q=')[1], encodeURIComponent(q));
+  assert.equal(new URL(lyricsSearchUrl('لطمية', '')).searchParams.get('q'), 'كلمات لطمية');
+  // The view opens it in a new tab, and shows every word as plain text
+  const view = read('src/components/SyncedLyrics.tsx');
+  assert.match(view, /href=\{lyricsSearchUrl\(track\.title, track\.artist\)\} target="_blank" rel="noopener noreferrer"/);
+  for (const file of ['src/components/SyncedLyrics.tsx', 'src/app/admin/lyrics/page.tsx']) {
+    assert.doesNotMatch(read(file), /dangerouslySetInnerHTML/, file);
+  }
+});
+
+/** Supabase as these functions see it: a track and the sendings, in memory */
+function lyricsDb({ caller = { id: 'u1' }, track = { id: 1, status: 'public', user_id: 'u9', title: 'يا حسين', reciter_name: 'باسم', lyrics: 'قديم قديم قديم', lyrics_status: 'done', synced_lyrics: [{ time: 1, text: 'قديم قديم قديم' }], lyrics_updated_at: '2026-12-01T00:00:00Z', lyrics_sync_source: 'transcribed' }, pending = [] } = {}) {
+  const calls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const u = decodeURIComponent(String(url));
+    const method = init.method || 'GET';
+    calls.push({ url: u, method, body: init.body ? JSON.parse(init.body) : null });
+    if (u.includes('/auth/v1/user')) return caller ? Response.json(caller) : new Response('{}', { status: 401 });
+    const query = new URL(u).searchParams;
+    if (u.includes('/rest/v1/audio_library')) {
+      const hit = track && query.get('id') === `eq.${track.id}` ? [track] : [];
+      if (method === 'PATCH') hit.forEach((t) => Object.assign(t, JSON.parse(init.body)));
+      return Response.json(hit.map((t) => ({ ...t })));
+    }
+    if (u.includes('/rest/v1/pending_lyrics')) {
+      if (method === 'POST') {
+        const row = { id: pending.length + 1, status: 'pending', created_at: new Date().toISOString(), reviewed_at: null, reviewed_by: null, ...JSON.parse(init.body) };
+        pending.push(row);
+        return new Response(null, { status: 201 });
+      }
+      let rows = pending.filter((p) => (!query.get('id') || query.get('id') === `eq.${p.id}`)
+        && (!query.get('status') || query.get('status') === `eq.${p.status}`)
+        && (!query.get('submitted_by') || query.get('submitted_by') === `eq.${p.submitted_by}`)
+        && (!query.get('created_at') || p.created_at > query.get('created_at').slice(3)));
+      if (method === 'PATCH') rows.forEach((p) => Object.assign(p, JSON.parse(init.body)));
+      if (query.get('select')?.includes('track:audio_library')) rows = rows.map((p) => ({ ...p, track: { title: track.title, reciter_name: track.reciter_name, lyrics: track.lyrics } }));
+      return Response.json(rows.map((p) => ({ ...p })));
+    }
+    throw new Error(`unexpected ${u}`);
+  };
+  return { calls, track, pending, env: { SUPABASE_SERVICE_ROLE_KEY: 's' } };
+}
+const { onRequestPost: submit } = await import('../../functions/api/lyrics-submit.js');
+const review = await import('../../functions/api/lyrics-review.js');
+const send = (env, body, token = 't') =>
+  submit({ env, request: new Request('https://x/api/lyrics-submit', { method: 'POST', headers: token ? { authorization: `Bearer ${token}` } : {}, body: JSON.stringify(body) }) });
+const SENT = 'يا حسين يا مظلوم\nلبيك يا حسين';
+
+test('aListenersWordsWaitForTheAdmin', async () => {
+  const d = lyricsDb();
+  const res = await send(d.env, { trackId: 1, lyricsText: `<b>${SENT}</b>`, sourceUrl: 'https://example.com/poem' });
+  assert.equal(res.status, 201);
+  assert.deepEqual(await res.json(), { status: 'pending' });
+  assert.equal(d.pending.length, 1);
+  assert.deepEqual(
+    { track_id: d.pending[0].track_id, submitted_by: d.pending[0].submitted_by, lyrics_text: d.pending[0].lyrics_text, source_url: d.pending[0].source_url },
+    { track_id: 1, submitted_by: 'u1', lyrics_text: SENT, source_url: 'https://example.com/poem' },
+  );
+  // The track is untouched until the admin approves
+  assert.equal(d.track.lyrics, 'قديم قديم قديم');
+  assert.equal(d.calls.some((c) => c.url.includes('audio_library') && c.method === 'PATCH'), false);
+});
+
+test('theAdminsWordsAreKeptAtOnceAndTimedAgain', async () => {
+  const d = lyricsDb({ caller: ADMIN });
+  const res = await send(d.env, { trackId: 1, lyricsText: SENT });
+  assert.deepEqual(await res.json(), { status: 'applied' });
+  assert.equal(d.track.lyrics, SENT);
+  assert.equal(d.track.lyrics_status, 'none');
+  assert.equal(d.track.synced_lyrics, null);
+  assert.equal(d.track.lyrics_sync_source, null);
+  assert.equal(d.pending.length, 0);
+});
+
+test('sendingWordsIsForRealAccountsWithinBounds', async () => {
+  assert.equal((await send(lyricsDb({ caller: null }).env, { trackId: 1, lyricsText: SENT }, '')).status, 401);
+  assert.equal((await send(lyricsDb({ caller: { id: 'g', is_anonymous: true } }).env, { trackId: 1, lyricsText: SENT })).status, 403);
+  assert.equal((await send(lyricsDb().env, { trackId: 'x', lyricsText: SENT })).status, 400);
+  for (const [body, error] of [
+    [{ trackId: 1, lyricsText: '<i>قصير</i>' }, 'text too short'],
+    [{ trackId: 1, lyricsText: 'ي'.repeat(MAX_TEXT + 5) }, 'text too long'],
+    [{ trackId: 1, lyricsText: SENT, sourceUrl: 'javascript:alert(1)' }, 'bad source url'],
+  ]) {
+    const d = lyricsDb();
+    const res = await send(d.env, body);
+    assert.equal(res.status, 400);
+    assert.deepEqual(await res.json(), { error });
+    assert.equal(d.pending.length, 0);
+  }
+  // Not public: as if it were not there
+  const hidden = lyricsDb({ track: { id: 1, status: 'pending', user_id: 'u9' } });
+  assert.equal((await send(hidden.env, { trackId: 1, lyricsText: SENT })).status, 404);
+  // So many a day
+  const pending = Array.from({ length: SUBMITS_PER_DAY }, (_, i) => ({ id: i + 1, submitted_by: 'u1', status: 'pending', created_at: new Date(Date.now() - 1000 * (i + 1)).toISOString() }));
+  const full = lyricsDb({ pending });
+  const res = await send(full.env, { trackId: 1, lyricsText: SENT });
+  assert.equal(res.status, 429);
+  assert.equal(full.pending.length, SUBMITS_PER_DAY);
+  // A day later they may send again
+  const old = lyricsDb({ pending: pending.map((p) => ({ ...p, created_at: '2020-01-01T00:00:00Z' })) });
+  assert.equal((await send(old.env, { trackId: 1, lyricsText: SENT })).status, 201);
+});
+
+const reviewGet = (env, token = 't') => review.onRequestGet({ env, request: new Request('https://x/api/lyrics-review', { headers: token ? { authorization: `Bearer ${token}` } : {} }) });
+const reviewPost = (env, body, token = 't') =>
+  review.onRequestPost({ env, request: new Request('https://x/api/lyrics-review', { method: 'POST', headers: token ? { authorization: `Bearer ${token}` } : {}, body: JSON.stringify(body) }) });
+const waiting = () => [{ id: 7, track_id: 1, submitted_by: 'u1', lyrics_text: SENT, source_url: 'https://example.com/poem', status: 'pending', created_at: '2026-12-10T00:00:00Z' }];
+
+test('onlyTheAdminReviews', async () => {
+  for (const [caller, status] of [[null, 401], [{ id: 'u1' }, 403], [{ id: 'g', is_anonymous: true }, 403]]) {
+    const d = lyricsDb({ caller, pending: waiting() });
+    assert.equal((await reviewGet(d.env, caller ? 't' : '')).status, status);
+    assert.equal((await reviewPost(d.env, { id: 7, action: 'approve' }, caller ? 't' : '')).status, status);
+    assert.equal(d.pending[0].status, 'pending');
+    assert.equal(d.track.lyrics, 'قديم قديم قديم');
+  }
+});
+
+test('theAdminSeesWhatWaitsBesideTheWordsNow', async () => {
+  const d = lyricsDb({ caller: ADMIN, pending: [...waiting(), { ...waiting()[0], id: 8, status: 'rejected' }] });
+  const res = await reviewGet(d.env);
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await res.json(), {
+    items: [{ id: 7, trackId: 1, title: 'يا حسين', reciter: 'باسم', currentLyrics: 'قديم قديم قديم', lyricsText: SENT, sourceUrl: 'https://example.com/poem', createdAt: '2026-12-10T00:00:00Z' }],
+  });
+});
+
+test('approvedWordsBecomeTheTracksAndAreTimedAgain', async () => {
+  const d = lyricsDb({ caller: ADMIN, pending: waiting() });
+  const edited = 'يا حسين يا مظلوم\n<b>لبيك</b> يا  حسين';
+  const res = await reviewPost(d.env, { id: 7, action: 'approve', editedText: edited });
+  assert.deepEqual(await res.json(), { status: 'approved', trackId: 1 });
+  // The words as the admin edited them, as plain text; what was timed from the old ones put away
+  assert.equal(d.track.lyrics, 'يا حسين يا مظلوم\nلبيك يا حسين');
+  assert.equal(d.track.lyrics_status, 'none');
+  assert.equal(d.track.synced_lyrics, null);
+  assert.equal(d.track.lyrics_updated_at, null);
+  assert.equal(d.track.lyrics_sync_source, null);
+  assert.equal(d.pending[0].status, 'approved');
+  assert.equal(d.pending[0].reviewed_by, 'a1');
+  assert.ok(d.pending[0].reviewed_at);
+  // Reviewed once only
+  const again = await reviewPost(d.env, { id: 7, action: 'reject' });
+  assert.equal(again.status, 409);
+  assert.equal(d.pending[0].status, 'approved');
+
+  // Without an edit: the words as sent
+  const plain = lyricsDb({ caller: ADMIN, pending: waiting() });
+  await reviewPost(plain.env, { id: 7, action: 'approve' });
+  assert.equal(plain.track.lyrics, SENT);
+});
+
+test('rejectedWordsLeaveTheTrackAsItWas', async () => {
+  const d = lyricsDb({ caller: ADMIN, pending: waiting() });
+  assert.deepEqual(await (await reviewPost(d.env, { id: 7, action: 'reject' })).json(), { status: 'rejected' });
+  assert.equal(d.pending[0].status, 'rejected');
+  assert.equal(d.pending[0].reviewed_by, 'a1');
+  assert.equal(d.track.lyrics, 'قديم قديم قديم');
+  assert.equal(d.track.lyrics_status, 'done');
+  assert.equal((await reviewPost(d.env, { id: 99, action: 'reject' })).status, 404);
+  assert.equal((await reviewPost(d.env, { id: 7, action: 'delete' })).status, 400);
+  // Edited down to nothing: not approved
+  const e = lyricsDb({ caller: ADMIN, pending: waiting() });
+  assert.equal((await reviewPost(e.env, { id: 7, action: 'approve', editedText: '<b></b>' })).status, 400);
+  assert.equal(e.pending[0].status, 'pending');
+});
+
+test('theTablesRulesAreInTheMigration', () => {
+  const sql = read('supabase/migrations/add_pending_lyrics_and_sync_mode.sql');
+  assert.match(sql, /add column if not exists lyrics_sync_source text default null/);
+  assert.match(sql, /lyrics_sync_source in \('aligned_from_text', 'transcribed'\)/);
+  assert.match(sql, /create table if not exists public\.pending_lyrics/);
+  assert.match(sql, /alter table public\.pending_lyrics enable row level security/);
+  assert.match(sql, /revoke all on public\.pending_lyrics from anon/);
+  assert.match(sql, /on public\.pending_lyrics \(status, created_at\)/);
+  assert.match(sql, /on public\.pending_lyrics \(track_id\)/);
+  // Each listener adds and reads only their own; changes are the admin's
+  assert.match(sql, /for insert to authenticated[\s\S]*?submitted_by = auth\.uid\(\)[\s\S]*?is_anonymous[\s\S]*?< 10/);
+  assert.match(sql, /pending_lyrics_select_own[\s\S]*?using \(submitted_by = auth\.uid\(\)\)/);
+  assert.match(sql, /for update to authenticated\s+using \(coalesce\(auth\.jwt\(\) -> 'app_metadata' ->> 'role', ''\) = 'admin'\)/);
+  assert.equal(SUBMITS_PER_DAY, 10);
+  // The old migration stays
+  assert.match(read('supabase/migrations/add_synced_lyrics.sql'), /add column if not exists synced_lyrics/);
 });

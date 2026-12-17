@@ -192,6 +192,22 @@ export function cleanLines(raw, units, duration = null) {
   return lines.slice(0, MAX_LINES);
 }
 
+/**
+ * Whether timed lines may be kept: at least one; each a line written
+ * ([units]); each time a number of seconds, from 0 to the end of the track
+ * (2 seconds over allowed, as cleanLines does); and the times never going back.
+ */
+export function timedLinesOk(lines, units, duration = null) {
+  if (!Array.isArray(lines) || !lines.length || !linesMatch(lines, units)) return false;
+  let last = 0;
+  for (const { time } of lines) {
+    if (typeof time !== 'number' || !Number.isFinite(time) || time < last) return false;
+    if (duration && time > duration + 2) return false;
+    last = time;
+  }
+  return true;
+}
+
 // Where a track's file is: in the bucket behind soutalahzan.com (read through
 // the R2 binding), or in Supabase's public storage. Any other address is not
 // fetched: the server never reads a link a user chose.

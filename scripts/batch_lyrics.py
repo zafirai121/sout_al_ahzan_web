@@ -7,8 +7,13 @@ when each written line is sung, and keeps the result in Supabase: the same
 columns, the same rules and the same words to Gemini as the site's
 /api/lyrics (functions/api/lyrics.js, cloudflare/lyrics.js), so a listener
 later gets them at once. Gemini answers with line numbers and times only: the
-words kept are always the ones written, and a track with none written is never
-sent.
+words kept are always the ones written (lyrics_sync_source = 'aligned_from_text'),
+and `lyrics` is never changed. A track with none written is never sent: its
+words are not written from the audio (that made up whole lines over
+chest-beating and Iraqi dialect).
+
+Tracks already timed are passed over; with --force they are timed again from
+the words written now (if that fails, the lines timed before stay).
 
 Run from a computer, never from the site:
 
@@ -18,6 +23,7 @@ Run from a computer, never from the site:
     export GEMINI_API_KEY=...                 # Google AI Studio
     python scripts/batch_lyrics.py            # the 500 most heard
     python scripts/batch_lyrics.py --limit 20 --dry-run
+    python scripts/batch_lyrics.py --force --limit 50   # time the timed ones again too
 
 Keeps within Gemini's free quota: 6 seconds between tracks, and on 429
 (too many requests) or 503 (busy) it waits 60 seconds and asks again.
@@ -200,6 +206,24 @@ class Supabase:
         return res.json()
 
 
+def timed_lines_ok(lines, units, duration=None):
+    """As timedLinesOk in cloudflare/lyrics.js: at least one line, each a line
+    written, times from 0 to the end of the track (2 seconds over allowed) that
+    never go back."""
+    written = set(units)
+    if not lines:
+        return False
+    last = 0
+    for line in lines:
+        time_ = line.get("time")
+        if line.get("text") not in written or not isinstance(time_, (int, float)) or not math.isfinite(time_) or time_ < last:
+            return False
+        if duration and time_ > duration + 2:
+            return False
+        last = time_
+    return True
+
+
 def now_iso():
     return datetime.now(timezone.utc).isoformat()
 
@@ -287,6 +311,7 @@ def main():
     parser.add_argument("--max-minutes", type=float, default=60, help="skip tracks longer than this (default 60)")
     parser.add_argument("--delay", type=float, default=DELAY_SECONDS, help="seconds between tracks (default 6)")
     parser.add_argument("--dry-run", action="store_true", help="list the tracks only; nothing is sent or saved")
+    parser.add_argument("--force", action="store_true", help="time again the tracks already timed (from the words written now)")
     args = parser.parse_args()
 
     missing = [name for name in ("SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "GEMINI_API_KEY") if not os.environ.get(name)]
@@ -298,12 +323,14 @@ def main():
     thinking_level = (os.environ.get("GEMINI_THINKING") or "").upper()
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
 
+    statuses = "in.(none,done)" if args.force else "eq.none"
     rows = db.get(
-        "audio_library?select=id,title,file_url,duration,lyrics"
-        "&lyrics_status=eq.none&status=eq.public&lyrics=not.is.null&lyrics=neq."
+        "audio_library?select=id,title,file_url,duration,lyrics,lyrics_status,lyrics_sync_source"
+        f"&lyrics_status={statuses}&status=eq.public&lyrics=not.is.null&lyrics=neq."
         f"&order=listen_count.desc.nullslast,id.asc&limit={max(1, args.limit)}"
     )
-    print(f"{len(rows)} tracks with written words not timed yet, most heard first (model {model})")
+    which = "not timed yet, or timed (--force)" if args.force else "not timed yet"
+    print(f"{len(rows)} tracks with written words {which}, most heard first (model {model})")
 
     done = failed = skipped = 0
     for n, row in enumerate(rows, 1):
@@ -329,12 +356,16 @@ def main():
             continue
 
         # The lock: only if the site has not taken this track meanwhile
-        if not db.patch(f"audio_library?id=eq.{track_id}&lyrics_status=eq.none", {"lyrics_status": "processing", "lyrics_updated_at": now_iso()}):
+        was = row.get("lyrics_status") or "none"
+        if not db.patch(f"audio_library?id=eq.{track_id}&lyrics_status=eq.{was}", {"lyrics_status": "processing", "lyrics_updated_at": now_iso()}):
             print(f"{label}: skipped (being timed by the site)")
             skipped += 1
             continue
 
         def release(fields):
+            # Timed again (--force) and not done: the lines timed before stay
+            if was == "done" and fields.get("lyrics_status") != "done":
+                fields = {"lyrics_status": "done"}
             db.patch(f"audio_library?id=eq.{track_id}&lyrics_status=eq.processing", {**fields, "lyrics_updated_at": now_iso()})
 
         for attempt in range(1, MAX_TRIES + 1):
@@ -345,7 +376,9 @@ def main():
                 lines = clean_lines(raw, units, duration)
                 if not lines:
                     raise Refused("no line heard")
-                release({"synced_lyrics": lines, "lyrics_status": "done"})
+                if not timed_lines_ok(lines, units, duration):
+                    raise Refused("lines out of order")
+                release({"synced_lyrics": lines, "lyrics_status": "done", "lyrics_sync_source": "aligned_from_text"})
                 print(f"{label}: {len(lines)} lines timed")
                 done += 1
                 break

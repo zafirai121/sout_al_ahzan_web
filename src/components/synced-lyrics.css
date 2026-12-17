@@ -66,6 +66,135 @@
 }
 .lyrics-close:hover { color: var(--text-bright); background: rgba(0, 0, 0, 0.45); }
 
+/* ---------- Above the words: where they came from, a search, and the form ---------- */
+.lyrics-tools {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 0 24px 12px;
+}
+.lyrics-source {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: var(--text-xs, 12px);
+  font-weight: 700;
+  line-height: 1.4;
+  border: 1px solid transparent;
+  /* The gold gradient on its border, the page's dark inside */
+  background: linear-gradient(var(--bg-panel), var(--bg-panel)) padding-box, var(--gold-gradient) border-box;
+  color: var(--text-bright);
+}
+.lyrics-source.is-transcribed {
+  background: rgba(240, 160, 60, 0.14);
+  border-color: rgba(240, 160, 60, 0.45);
+  color: #f3c27a;
+}
+.lyrics-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--text-bright);
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.lyrics-tool:hover { background: rgba(0, 0, 0, 0.45); border-color: rgba(255, 255, 255, 0.24); }
+.lyrics-tool.is-on { border-color: transparent; background: linear-gradient(#1f1b14, #1f1b14) padding-box, var(--gold-gradient) border-box; }
+.lyrics-tool:disabled { opacity: 0.5; cursor: default; }
+.lyrics-tool:focus-visible,
+.lyrics-cancel:focus-visible { outline: 2px solid var(--text-bright); outline-offset: 2px; }
+.lyrics-tools-note {
+  flex-basis: 100%;
+  font-size: var(--text-sm);
+  color: #f3c27a;
+}
+
+.lyrics-form {
+  max-width: 720px;
+  margin: 16px auto 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.lyrics-form h3 {
+  width: fit-content;
+  font-size: var(--text-lg);
+  font-weight: 800;
+  background: var(--gold-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.lyrics-form .lyrics-muted { line-height: 1.7; }
+.lyrics-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--text-base);
+}
+.lyrics-field textarea,
+.lyrics-field input {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--text-bright);
+  font: inherit;
+  font-size: var(--text-md);
+  font-weight: 500;
+  line-height: 1.9;
+}
+.lyrics-field textarea { min-height: 240px; resize: vertical; }
+.lyrics-field input { line-height: 1.4; }
+/* Focused: the gold gradient on the border only (the inside stays dark and opaque) */
+.lyrics-field textarea:focus,
+.lyrics-field input:focus {
+  outline: none;
+  border-color: transparent;
+  background: linear-gradient(#141210, #141210) padding-box, var(--gold-gradient) border-box;
+}
+.lyrics-form-error {
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: #ff8a80;
+}
+.lyrics-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.lyrics-form-actions .lyrics-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 0;
+}
+.lyrics-action:disabled { opacity: 0.7; cursor: default; transform: none; }
+.lyrics-cancel {
+  padding: 10px 20px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: var(--text-md);
+  font-weight: 700;
+  color: var(--text-base);
+}
+.lyrics-cancel:hover { color: var(--text-bright); }
+
 /* ---------- The words ---------- */
 .lyrics-scroller {
   position: relative; /* the lines' offsetTop is measured from here */
@@ -199,6 +328,8 @@
 @media (max-width: 900px) {
   .lyrics-stage { border-radius: 0; }
   .lyrics-head { padding: 12px 16px; }
+  .lyrics-tools { padding: 0 16px 10px; gap: 6px; }
+  .lyrics-tool { padding: 6px 12px; font-size: 13px; }
   .lyrics-scroller { padding-inline: 16px; }
   .lyrics-scroller.has-lines { padding-bottom: 40vh; }
   .lyrics-line { font-size: 22px; }

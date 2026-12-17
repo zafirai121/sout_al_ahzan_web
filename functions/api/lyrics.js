@@ -2,7 +2,10 @@
 // person wrote for it (its `lyrics`), each line with the second it is sung.
 //
 // GET  /api/lyrics?id=123   what there is, for anyone:
-//      200 { status: 'done', lines: [{ time, text }] }
+//      200 { status: 'done', lines: [{ time, text }], source, text }
+//          source: 'aligned_from_text' (the words written, timed) or
+//          'transcribed' (written by Gemini from the audio, before that
+//          stopped; kept for those tracks), null if not known
 //      202 { status: 'processing', text }        being timed: ask again in a few seconds
 //      200 { status: 'none' | 'failed', text }   not timed (yet); text: the written words,
 //          '' when nobody wrote any (then there is nothing to show)
@@ -17,6 +20,12 @@
 //      minutes · 429 { limit: 'account' | 'site' } today's requests used up ·
 //      503 { status: 'none' } Gemini busy, try again later.
 //
+// POST /api/lyrics { "id": 123, "forceResync": true }   the admin only (403 for
+//      anyone else, whatever the page says): times the words written now
+//      again, even when they were timed or failed. One request per track still:
+//      while one is on its way the answer is 202. If it fails, lines timed
+//      before stay as they were.
+//
 // Timed lines are shown only while the words written still have them: when
 // the words are changed, the track is timed again on the next request.
 //
@@ -28,7 +37,7 @@ import { json, getCaller, db } from '../../cloudflare/server-api.js';
 import { SUPABASE_URL, SUPABASE_KEY, isValidId } from '../../cloudflare/seo.js';
 import {
   DEFAULT_MODEL, DEFAULT_THINKING, STALE_LOCK_MS, LyricsError, alignLyrics, audioMime, audioSource, cleanLines,
-  durationSeconds, linesMatch, lyricUnits, noteLyricsRequest, overLyricsLimit, textKey, tooLong,
+  durationSeconds, linesMatch, lyricUnits, noteLyricsRequest, overLyricsLimit, textKey, timedLinesOk, tooLong,
 } from '../../cloudflare/lyrics.js';
 
 const noStore = (res) => {
@@ -43,7 +52,9 @@ function lyricsOf(row, now) {
   const units = lyricUnits(text);
   // Nothing written: nothing to show, whatever was timed before
   if (!units.length) return { status: 'none', text: '', units };
-  if (row.lyrics_status === 'done' && linesMatch(row.synced_lyrics, units)) return { status: 'done', lines: row.synced_lyrics, text, units };
+  if (row.lyrics_status === 'done' && linesMatch(row.synced_lyrics, units)) {
+    return { status: 'done', lines: row.synced_lyrics, source: row.lyrics_sync_source ?? null, text, units };
+  }
   if (row.lyrics_status === 'processing' && !isStale(row, now)) return { status: 'processing', text, units };
   // A failure stands for the words it failed on; new words may be tried
   if (row.lyrics_status === 'failed' && row.synced_lyrics?.failed === textKey(units)) return { status: 'failed', text, units };
@@ -52,12 +63,13 @@ function lyricsOf(row, now) {
 
 /** What a reader is told */
 function answer(found) {
-  if (found.status === 'done') return json({ status: 'done', lines: found.lines });
+  if (found.status === 'done') return json({ status: 'done', lines: found.lines, source: found.source, text: found.text });
   if (found.status === 'processing') return json({ status: 'processing', text: found.text }, 202);
   return json({ status: found.status, text: found.text });
 }
 
-const COLUMNS = 'lyrics,lyrics_status,synced_lyrics,lyrics_updated_at';
+// lyrics_sync_source: supabase/migrations/add_pending_lyrics_and_sync_mode.sql
+const COLUMNS = 'lyrics,lyrics_status,synced_lyrics,lyrics_updated_at,lyrics_sync_source';
 
 export async function onRequestGet({ request }) {
   const id = new URL(request.url).searchParams.get('id');
@@ -86,6 +98,9 @@ export async function onRequestPost({ request, env }) {
   const body = await request.json().catch(() => ({}));
   const id = String(body.id ?? body.trackId ?? '');
   if (!isValidId(id)) return json({ error: 'invalid id' }, 400);
+  // Timing again what was timed: the admin's, as the server knows the caller
+  const force = body.forceResync === true;
+  if (force && !caller.isAdmin) return json({ error: 'admin only' }, 403);
 
   const found = await db(env, `audio_library?id=eq.${id}&select=status,user_id,file_url,duration,${COLUMNS}`);
   if (!found.ok) {
@@ -102,8 +117,10 @@ export async function onRequestPost({ request, env }) {
   // The words come from a person, never from the audio
   if (!units.length) return noStore(json({ error: 'no text', status: 'none', text: '' }, 422));
   // Already timed, being timed, or tried on these words and failed: said as
-  // it is (only the admin may try a failed one again)
-  const free = current.status === 'none' || (current.status === 'failed' && caller.isAdmin);
+  // it is (only the admin may try a failed one again, or time a timed one again)
+  const free = current.status === 'none'
+    || (current.status === 'failed' && caller.isAdmin)
+    || (current.status === 'done' && force);
   if (!free) return noStore(answer(current));
 
   const source = audioSource(row.file_url);
@@ -161,14 +178,22 @@ export async function onRequestPost({ request, env }) {
     });
     const lines = cleanLines(raw, units, seconds);
     if (!lines.length) throw new LyricsError('no line heard');
+    // Checked once more as it is kept: every line written, times in order, within the track
+    if (!timedLinesOk(lines, units, seconds)) throw new LyricsError('lines out of order');
 
-    const saved = await release({ synced_lyrics: lines, lyrics_status: 'done' });
+    const timedFrom = 'aligned_from_text';
+    const saved = await release({ synced_lyrics: lines, lyrics_status: 'done', lyrics_sync_source: timedFrom });
     if (!saved.ok) throw new LyricsError(`save: ${saved.status}`, { retry: true });
-    return json({ status: 'done', lines });
+    return json({ status: 'done', lines, source: timedFrom, text });
   } catch (err) {
     const retry = !(err instanceof LyricsError) || err.retry;
     // Gemini's and the database's own words stay in the server's log
     console.error('lyrics: track', id, retry ? 'will be tried again:' : 'failed:', err?.message || err);
+    // Timed again by the admin and failed: the lines timed before stay
+    if (current.status === 'done') {
+      await release({ lyrics_status: 'done' }).catch(() => {});
+      return json({ status: 'done', lines: current.lines, source: current.source, text, error: retry ? 'busy' : 'failed' }, retry ? 503 : 200);
+    }
     await release(retry ? { lyrics_status: 'none' } : { lyrics_status: 'failed', synced_lyrics: { failed: textKey(units) } }).catch(() => {});
     return retry ? json({ status: 'none', error: 'busy' }, 503) : json({ status: 'failed', text });
   }
