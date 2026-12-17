@@ -5,13 +5,16 @@
 // a row of square cards; a reciter's tracks under them (or those found by
 // name); a track opens with its player on top and its words below:
 //
-//   «الكلمات»   the words, pasted from the web (a Google search is a tap away)
+//   «الكلمات»   the words, pasted from the web (a Google search is a tap away);
+//               «وقّت بـ Gemini» has Gemini time them all (lib/studio_gemini.ts),
+//               kept for everyone at once and put up for review
 //   «التوقيت»   played (sped up if wanted), «التالي» is tapped as each line
 //               starts; a tap on a line stamps that line (a chorus sung again,
 //               a line skipped); «تراجع» takes the last tap back and plays
 //               again from a little before it
-//   «المراجعة»  every stamp in the order sung: heard again, moved a fifth of a
-//               second either way, or taken away
+//   «المراجعة»  every stamp in the order sung, the one sung now lit as it
+//               plays: tapped as its line starts to move it there, heard
+//               again, moved a fifth of a second either way, or taken away
 //
 // «حفظ» keeps the words and their timing for everyone (/api/lyrics-timing,
 // which checks again that the caller is the admin); work not yet kept stays
@@ -20,17 +23,19 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  ArrowRight, Check, ClipboardPaste, Download, LoaderCircle, Minus, Pause, Play, Plus, RotateCcw, RotateCw, Search, Trash2, Undo2,
+  ArrowRight, Check, ClipboardPaste, Download, Hand, LoaderCircle, Minus, Pause, Play, Plus, RotateCcw, RotateCw, Search, Sparkles, Trash2,
+  Undo2,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { isOwner } from '@/lib/release_settings';
 import { supabase } from '@/lib/supabase';
 import { SignInButtons } from '@/components/me/Me';
-import { activeLine, lyricsSearchUrl } from '@/lib/synced_lyrics';
+import { activeLine, lyricsSearchUrl, readLyrics, requestLyrics, submitLyrics } from '@/lib/synced_lyrics';
 import {
-  carryStamps, clock, FIRST_SPEED, linesOf, nextLine, NUDGE, nudge, Speed, SPEEDS, Stamp, stamp, stampsOf, studioWords, tapTime,
-  undoTarget, untimed, without,
+  carryStamps, clock, FIRST_SPEED, lineCount, linesOf, nextLine, NUDGE, nudge, Speed, SPEEDS, Stamp, stamp, stampsOf, studioWords,
+  tapTime, undoTarget, untimed, without,
 } from '@/lib/studio_timing';
+import { GEMINI_SAID, GeminiCalls, GeminiError, timeWithGemini } from '@/lib/studio_gemini';
 import {
   findTracks, readReciters, readReciterTracks, readStudioTrack, SAVE_SAID, SaveError, saveTiming, StudioReciter, StudioTrack,
   StudioTrackFull,
@@ -89,6 +94,14 @@ function readSpeed(): Speed {
 }
 
 const token = async () => (await supabase.auth.getSession()).data.session?.access_token ?? '';
+
+// Gemini's timing, through the site's own lyrics calls
+const GEMINI_CALLS: GeminiCalls = {
+  submit: (trackId, accessToken, text) => submitLyrics(trackId, accessToken, text),
+  request: requestLyrics,
+  read: readLyrics,
+  wait: (ms) => new Promise((done) => window.setTimeout(done, ms)),
+};
 
 // The browser's offer to install (kept by the root layout's <head> script)
 type InstallPrompt = { prompt: () => void; userChoice: Promise<unknown> };
@@ -358,6 +371,7 @@ function TimedChip({ timed }: { timed: StudioTrack['timed'] }) {
 
 type Tab = 'words' | 'timing' | 'review';
 type Change = { stamps: Stamp[]; at: number };
+type GeminiState = null | { status: 'working' } | { status: 'ok'; lines: number } | { status: 'error'; error: GeminiError };
 
 function Editor({ id }: { id: number }) {
   const router = useRouter();
@@ -371,6 +385,9 @@ function Editor({ id }: { id: number }) {
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<'' | 'ok' | SaveError>('');
+  const [gemini, setGemini] = useState<GeminiState>(null);
+  const [waited, setWaited] = useState(0);
+  const working = gemini?.status === 'working';
 
   const audio = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
@@ -384,6 +401,24 @@ function Editor({ id }: { id: number }) {
   useEffect(() => {
     current.current = stamps;
   }, [stamps]);
+  // Nothing is changed by hand while Gemini times the words
+  const busy = useRef(false);
+  useEffect(() => {
+    busy.current = working;
+  }, [working]);
+
+  // How long Gemini has been at it; closing the page meanwhile is asked about
+  useEffect(() => {
+    if (!working) return;
+    const started = Date.now();
+    const timer = window.setInterval(() => setWaited((Date.now() - started) / 1000), 1000);
+    const stay = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', stay);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('beforeunload', stay);
+    };
+  }, [working]);
 
   useEffect(() => {
     let live = true;
@@ -396,9 +431,11 @@ function Editor({ id }: { id: number }) {
         const { units } = studioWords(text);
         setTrack(t);
         setRaw(text);
-        setStamps(draft ? draft.stamps.filter((s) => s.line < units.length) : stampsOf(t.lines, units));
+        const first = draft ? draft.stamps.filter((s) => s.line < units.length) : stampsOf(t.lines, units);
+        setStamps(first);
         setRestored(Boolean(draft));
-        setTab(units.length ? 'timing' : 'words');
+        // Work under way goes on; timed lines are checked; else the words come first
+        setTab(!units.length ? 'words' : draft ? 'timing' : first.length ? 'review' : 'words');
       })
       .catch(() => live && setTrack('failed'));
     return () => {
@@ -475,6 +512,13 @@ function Editor({ id }: { id: number }) {
     list.current?.querySelector('.is-next')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }, [next, tab]);
 
+  // The line sung now kept in sight while the review plays
+  const stampList = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    if (tab !== 'review' || !playing) return;
+    stampList.current?.querySelector('.is-sung')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [sung, tab, playing]);
+
   const buzz = () => {
     try {
       navigator.vibrate?.(12);
@@ -496,7 +540,7 @@ function Editor({ id }: { id: number }) {
   /** A change to the stamps that «تراجع» can take back; [when]: where it was made in the track */
   const apply = (changed: Stamp[], when: number) => {
     const was = current.current;
-    if (changed === was) return;
+    if (changed === was || busy.current) return;
     current.current = changed;
     setStamps(changed);
     setHistory((h) => [...h.slice(-199), { stamps: was, at: when }]);
@@ -543,9 +587,30 @@ function Editor({ id }: { id: number }) {
     buzz();
   };
 
+  // In review: a line tapped as it starts is moved to that moment (no further
+  // than the lines either side of it); paused, it is heard from a second before
+  const pressedStamp = useRef<{ i: number; at: number } | null>(null);
+  const pressStamp = (i: number) => {
+    const a = audio.current;
+    pressedStamp.current = a && !a.paused ? { i, at: tapTime(a.currentTime, a.playbackRate) } : null;
+  };
+  const tapStamp = (i: number) => {
+    const a = audio.current;
+    const s = current.current[i];
+    if (!a || !s) return;
+    if (a.paused) {
+      seekTo(s.time - 1);
+      return play();
+    }
+    const when = pressedStamp.current?.i === i ? pressedStamp.current.at : tapTime(a.currentTime, a.playbackRate);
+    pressedStamp.current = null;
+    apply(nudge(current.current, i, when - s.time), when);
+    buzz();
+  };
+
   const undo = () => {
     const last = history[history.length - 1];
-    if (!last) return;
+    if (!last || busy.current) return;
     setHistory((h) => h.slice(0, -1));
     current.current = last.stamps;
     setStamps(last.stamps);
@@ -625,8 +690,45 @@ function Editor({ id }: { id: number }) {
     store.drop(draftKey(id));
     setDirty(false);
     setRestored(false);
+    setGemini(null);
     setSaved('ok');
     setTrack((t) => (t && typeof t === 'object' ? { ...t, timed: 'manual', lyrics: words.text, lines: result.lines } : t));
+  };
+
+  // Gemini times the words written; its lines are kept for everyone at once,
+  // then put up for review here
+  const askGemini = async () => {
+    if (typeof track !== 'object' || !track || working) return;
+    if (words.problem) {
+      setTab('words');
+      return setSaved(words.problem === 'text too long' ? 'long' : 'short');
+    }
+    if (current.current.length && !window.confirm('سيستبدل Gemini توقيت السطور الحالي. هل تتابع؟')) return;
+    const sent = words.text;
+    const sentUnits = units;
+    const newText = sent !== studioWords(track.lyrics).text;
+    setSaved('');
+    setNote('');
+    setWaited(0);
+    setGemini({ status: 'working' });
+    const result = await timeWithGemini(GEMINI_CALLS, await token(), id, sent, newText);
+    if (!result.ok) {
+      // The new words were kept before Gemini was asked: they are the track's now, not yet timed
+      if (newText && result.error !== 'words' && result.error !== 'session') {
+        setTrack((t) => (t && typeof t === 'object' ? { ...t, lyrics: sent, lines: [], timed: null } : t));
+      }
+      return setGemini({ status: 'error', error: result.error });
+    }
+    const fresh = stampsOf(result.lines, sentUnits);
+    current.current = fresh;
+    setStamps(fresh);
+    setHistory([]);
+    setDirty(false);
+    setRestored(false);
+    store.drop(draftKey(id));
+    setTrack((t) => (t && typeof t === 'object' ? { ...t, timed: 'aligned_from_text', lyrics: sent, lines: result.lines } : t));
+    setGemini({ status: 'ok', lines: fresh.length });
+    setTab('review');
   };
 
   const back = () => {
@@ -657,13 +759,31 @@ function Editor({ id }: { id: number }) {
           <h1>{track.title}</h1>
           <p>{track.reciter}</p>
         </div>
-        <button type="button" className="studio-save" onClick={save} disabled={saving || !lines.length || (!dirty && saved === 'ok')}>
+        <button
+          type="button"
+          className="studio-save"
+          onClick={save}
+          disabled={saving || working || !lines.length || (!dirty && (saved === 'ok' || gemini?.status === 'ok'))}
+        >
           {saving ? <LoaderCircle size={18} className="studio-spin" aria-hidden="true" /> : <Check size={18} aria-hidden="true" />}
           {saving ? 'جارٍ الحفظ' : 'حفظ'}
         </button>
       </header>
 
       {shownSaved ? <p className={`studio-banner${saved === 'ok' ? ' is-ok' : ' is-error'}`} role={saved === 'ok' ? 'status' : 'alert'}>{shownSaved}</p> : null}
+      {gemini?.status === 'working' ? (
+        <p className="studio-banner is-working" role="status">
+          <LoaderCircle size={18} className="studio-spin" aria-hidden="true" />
+          <span>Gemini يستمع إلى المقطع ويوقّت السطور… <span dir="ltr">{clock(waited)}</span><br />ابقَ في هذه الصفحة حتى ينتهي.</span>
+        </p>
+      ) : gemini ? (
+        <p className={`studio-banner${gemini.status === 'ok' ? ' is-ok' : ' is-error'}`} role={gemini.status === 'ok' ? 'status' : 'alert'}>
+          {gemini.status === 'ok'
+            ? `وقّت Gemini ${lineCount(gemini.lines, ar.format)} وحُفظت، وتظهر الآن في الموقع والتطبيقات. راجعها: شغّل المقطع وتابع السطر المضيء، وأصلح ما بدأ في غير وقته ثم اضغط «حفظ».`
+            : GEMINI_SAID[gemini.error]}
+          <button type="button" onClick={() => setGemini(null)}>حسناً</button>
+        </p>
+      ) : null}
       {restored ? (
         <p className="studio-banner" role="status">
           استُعيد عملك غير المحفوظ على هذا المقطع.
@@ -748,20 +868,26 @@ function Editor({ id }: { id: number }) {
         <section className="studio-pane studio-words" aria-label="الكلمات">
           <textarea
             value={raw}
+            readOnly={working}
             onChange={(e) => changeWords(e.target.value)}
             placeholder="الصق كلمات القصيدة هنا، كل شطر في سطر."
             aria-label="كلمات القصيدة"
           />
           <div className="studio-words-tools">
-            <button type="button" className="studio-btn" onClick={paste}><ClipboardPaste size={16} aria-hidden="true" /> لصق</button>
+            <button type="button" className="studio-btn" onClick={paste} disabled={working}><ClipboardPaste size={16} aria-hidden="true" /> لصق</button>
             <a className="studio-btn" href={lyricsSearchUrl(track.title, track.reciter)} target="_blank" rel="noopener noreferrer">
               <Search size={16} aria-hidden="true" /> ابحث في جوجل
             </a>
-            {units.length ? (
-              <button type="button" className="studio-btn is-gold" onClick={() => setTab('timing')}>ابدأ التوقيت</button>
-            ) : null}
           </div>
           {raw.trim() && words.problem ? <p className="studio-banner is-error" role="alert">النص قصير جداً. اكتب كلمات القصيدة كاملة.</p> : null}
+          {units.length ? (
+            <>
+              <TimeButtons onGemini={askGemini} onHand={() => setTab('timing')} working={working} />
+              <p className="studio-hint">
+                Gemini يسمع المقطع ويوقّت كل الأسطر في دقيقة أو أكثر، ثم تراجعها. وفي التوقيت اليدوي تضغط «التالي» عند بداية كل سطر.
+              </p>
+            </>
+          ) : null}
         </section>
       ) : null}
 
@@ -803,7 +929,7 @@ function Editor({ id }: { id: number }) {
           </section>
           {units.length ? (
             <div className="studio-dock">
-              <button type="button" className="studio-undo" onClick={undo} disabled={!history.length}>
+              <button type="button" className="studio-undo" onClick={undo} disabled={working || !history.length}>
                 <Undo2 size={20} aria-hidden="true" />
                 تراجع
               </button>
@@ -823,7 +949,7 @@ function Editor({ id }: { id: number }) {
                     tapNext(e.timeStamp);
                   }
                 }}
-                disabled={playing && next < 0}
+                disabled={working || (playing && next < 0)}
               >
                 {!playing ? <><Play size={22} fill="currentColor" aria-hidden="true" /> تشغيل</> : next < 0 ? 'انتهت الأسطر' : 'التالي'}
                 <span className="studio-count">{ar.format(units.length - missing)} من {ar.format(units.length)}</span>
@@ -835,31 +961,60 @@ function Editor({ id }: { id: number }) {
 
       {tab === 'review' ? (
         <section className="studio-pane" aria-label="المراجعة">
+          {stamps.length ? (
+            <p className="studio-hint">
+              شغّل المقطع وتابع السطر المضيء. إن بدأ سطر في غير وقته فاضغط عليه لحظة بدايته ليُنقل إليها، أو حرّكه بـ − و+.
+            </p>
+          ) : null}
           {missing && units.length ? (
-            <p className="studio-hint">لم يُوقَّت {ar.format(missing)} من {ar.format(units.length)} سطراً، ولن تظهر في العرض المتزامن.</p>
+            <p className="studio-hint">لم يُوقَّت {ar.format(missing)} من {lineCount(units.length, ar.format)}، ولن تظهر في العرض المتزامن.</p>
           ) : null}
           {stamps.length ? (
-            <ol className="studio-stamps">
+            <ol className="studio-stamps" ref={stampList}>
               {stamps.map((s, i) => (
                 <li key={`${s.line}-${s.time}-${i}`} className={i === sung ? 'is-sung' : ''}>
                   <button type="button" className="studio-stamp-time" onClick={() => { seekTo(s.time - 1); play(); }} aria-label={`اسمع من ${clock(s.time)}`}>
                     <Play size={12} fill="currentColor" aria-hidden="true" />
                     <span dir="ltr">{clock(s.time, true)}</span>
                   </button>
-                  <span className="studio-stamp-text">{units[s.line]}</span>
+                  <button type="button" className="studio-stamp-text" onPointerDown={() => pressStamp(i)} onClick={() => tapStamp(i)} disabled={working}>
+                    {units[s.line]}
+                  </button>
                   <span className="studio-stamp-tools">
-                    <button type="button" onClick={() => apply(nudge(current.current, i, -NUDGE), s.time)} aria-label="أبكر قليلاً"><Minus size={16} /></button>
-                    <button type="button" onClick={() => apply(nudge(current.current, i, NUDGE), s.time)} aria-label="أخّر قليلاً"><Plus size={16} /></button>
-                    <button type="button" onClick={() => apply(without(current.current, i), s.time)} aria-label="احذف هذا التوقيت"><Trash2 size={16} /></button>
+                    <button type="button" onClick={() => apply(nudge(current.current, i, -NUDGE), s.time)} disabled={working} aria-label="أبكر قليلاً"><Minus size={16} /></button>
+                    <button type="button" onClick={() => apply(nudge(current.current, i, NUDGE), s.time)} disabled={working} aria-label="أخّر قليلاً"><Plus size={16} /></button>
+                    <button type="button" onClick={() => apply(without(current.current, i), s.time)} disabled={working} aria-label="احذف هذا التوقيت"><Trash2 size={16} /></button>
                   </span>
                 </li>
               ))}
             </ol>
           ) : (
-            <p className="studio-note">لا توقيت بعد. افتح «التوقيت» وشغّل المقطع.</p>
+            <div className="studio-note">
+              <p>{units.length ? 'لا توقيت بعد.' : 'لا كلمات لهذا المقطع بعد.'}</p>
+              {units.length ? (
+                <TimeButtons onGemini={askGemini} onHand={() => setTab('timing')} working={working} />
+              ) : (
+                <button type="button" className="studio-btn is-gold" onClick={() => setTab('words')}>أضف الكلمات</button>
+              )}
+            </div>
           )}
         </section>
       ) : null}
+    </div>
+  );
+}
+
+/** The two ways to time the words: Gemini's, or by hand */
+function TimeButtons({ onGemini, onHand, working }: { onGemini: () => void; onHand: () => void; working: boolean }) {
+  return (
+    <div className="studio-time-ways">
+      <button type="button" className="studio-btn is-gold" onClick={onGemini} disabled={working}>
+        {working ? <LoaderCircle size={16} className="studio-spin" aria-hidden="true" /> : <Sparkles size={16} aria-hidden="true" />}
+        {working ? 'Gemini يوقّت…' : 'وقّت بـ Gemini'}
+      </button>
+      <button type="button" className="studio-btn" onClick={onHand} disabled={working}>
+        <Hand size={16} aria-hidden="true" /> توقيت يدوي
+      </button>
     </div>
   );
 }

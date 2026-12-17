@@ -852,3 +852,56 @@
   color: var(--text-base);
   cursor: pointer;
 }
+
+/* ─── Gemini ──────────────────────────────────────────────────────────── */
+
+.studio-time-ways {
+  display: flex;
+  gap: 8px;
+}
+
+.studio-time-ways .studio-btn {
+  flex: 1;
+  justify-content: center;
+  min-height: 48px;
+  font-size: var(--text-base);
+}
+
+.studio-note .studio-time-ways {
+  max-width: 420px;
+  margin: 0 auto;
+}
+
+.studio-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.studio-banner.is-working {
+  justify-content: flex-start;
+  border: 1px solid transparent;
+  background: linear-gradient(#1f1b14, #1f1b14) padding-box, var(--gold-gradient) border-box;
+  color: var(--text-bright);
+  line-height: 1.7;
+}
+
+.studio-banner.is-working .studio-spin {
+  flex: none;
+}
+
+/* A line in review: tapped as it starts, it moves there */
+button.studio-stamp-text {
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: start;
+  padding: 4px 2px;
+  cursor: pointer;
+}
+
+.studio-stamps li.is-sung button.studio-stamp-text {
+  background: var(--gold-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}

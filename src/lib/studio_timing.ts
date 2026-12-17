@@ -194,3 +194,13 @@ export function clock(seconds: number, tenths = false): string {
   const ss = tenths ? s.toFixed(1).padStart(4, '0') : String(Math.floor(s)).padStart(2, '0');
   return `${m}:${ss}`;
 }
+
+/** [n] lines as Arabic counts them: «سطر واحد», «سطران», «٥ أسطر», «١٢ سطراً», «١٠٠ سطر» ([format]: its digits) */
+export function lineCount(n: number, format: (n: number) => string = String): string {
+  if (n === 1) return 'سطر واحد';
+  if (n === 2) return 'سطران';
+  const tail = n % 100;
+  if (tail >= 3 && tail <= 10) return `${format(n)} أسطر`;
+  if (tail >= 11) return `${format(n)} سطراً`;
+  return `${format(n)} سطر`;
+}

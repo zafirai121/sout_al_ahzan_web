@@ -1,7 +1,8 @@
 // The lyrics studio (/studio): the admin times a track's words by hand on a
 // phone (src/lib/studio_timing.ts), keeps them through /api/lyrics-timing
 // (functions/api/lyrics-timing.js), and the studio installs as an app of its
-// own (public/studio-manifest.json). Gemini leaves lines timed by hand alone.
+// own (public/studio-manifest.json). Gemini leaves lines timed by hand alone,
+// unless the studio's «وقّت بـ Gemini» asks it to time them (src/lib/studio_gemini.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -9,10 +10,11 @@ import { readFileSync } from 'node:fs';
 import { lyricUnits, manualLines, MANUAL } from '../../cloudflare/lyrics.js';
 import { cleanLyricsText } from '../../cloudflare/lyrics_submit.js';
 import {
-  REACTION, SPEEDS, FIRST_SPEED, carryStamps, clock, lineMap, linesOf, nextLine, nudge, stamp, stampsOf, studioWords, tapTime,
-  undoTarget, untimed, without,
+  REACTION, SPEEDS, FIRST_SPEED, carryStamps, clock, lineCount, lineMap, linesOf, nextLine, nudge, stamp, stampsOf, studioWords,
+  tapTime, undoTarget, untimed, without,
 } from '../../src/lib/studio_timing.ts';
-import { SOURCE_SAID } from '../../src/lib/synced_lyrics.ts';
+import { GEMINI_SAID, POLL_FOR_MS, POLL_MS, timeWithGemini } from '../../src/lib/studio_gemini.ts';
+import { SOURCE_SAID, readLyrics, requestLyrics, submitLyrics } from '../../src/lib/synced_lyrics.ts';
 import { phoneRedirectScript } from '../../src/lib/phone_redirect.ts';
 import { AUTH_RETURN } from '../../src/lib/auth_return.ts';
 
@@ -237,6 +239,141 @@ test('theColumnMayHoldManual', () => {
   assert.match(sql, /begin;[\s\S]*drop constraint if exists audio_library_lyrics_sync_source_check;[\s\S]*lyrics_sync_source in \('aligned_from_text', 'transcribed', 'manual'\)[\s\S]*commit;/);
   // The one before stays as it was
   assert.match(read('supabase/migrations/add_pending_lyrics_and_sync_mode.sql'), /lyrics_sync_source in \('aligned_from_text', 'transcribed'\)\)/);
+});
+
+// ─── Gemini in the studio ───────────────────────────────────────────────────
+
+const TIMED = [{ time: 1.4, text: 'يا حسين' }, { time: 4.9, text: 'يا مظلوم' }];
+
+/** The site's lyrics calls as the studio makes them, answering as told; [log]: what was asked */
+function fakeCalls({ submit = { ok: true, status: 'applied' }, answers = [] } = {}) {
+  const log = [];
+  const next = () => answers.shift() ?? { status: 'processing', text: POEM };
+  return {
+    log,
+    calls: {
+      submit: async (...args) => (log.push(['submit', ...args]), submit),
+      request: async (...args) => (log.push(['request', ...args]), next()),
+      read: async (...args) => (log.push(['read', ...args]), next()),
+      wait: async (ms) => log.push(['wait', ms]),
+    },
+  };
+}
+
+test('geminiTimesTheWordsAndTheyComeBackForReview', async () => {
+  // New words: kept first, then timed again by force (the admin's)
+  let f = fakeCalls({ answers: [{ status: 'done', lines: TIMED, source: 'aligned_from_text', text: POEM }] });
+  assert.deepEqual(await timeWithGemini(f.calls, 'tok', 27523, POEM, true), { ok: true, lines: TIMED });
+  assert.deepEqual(f.log, [['submit', '27523', 'tok', POEM], ['request', '27523', 'tok', POEM, true]]);
+  // The track's own words: only timed again
+  f = fakeCalls({ answers: [{ status: 'done', lines: TIMED, source: 'aligned_from_text', text: POEM }] });
+  assert.equal((await timeWithGemini(f.calls, 'tok', 1, POEM, false)).ok, true);
+  assert.deepEqual(f.log.map((c) => c[0]), ['request']);
+  // Being timed: asked again every few seconds until it is
+  f = fakeCalls({ answers: [{ status: 'processing', text: POEM }, { status: 'processing', text: POEM }, { status: 'done', lines: TIMED, source: 'aligned_from_text', text: POEM }] });
+  assert.deepEqual(await timeWithGemini(f.calls, 'tok', 1, POEM, false), { ok: true, lines: TIMED });
+  assert.deepEqual(f.log.map((c) => c[0]), ['request', 'wait', 'read', 'wait', 'read']);
+  assert.deepEqual(f.log.filter((c) => c[0] === 'wait').map((c) => c[1]), [POLL_MS, POLL_MS]);
+  assert.deepEqual(f.log.find((c) => c[0] === 'read'), ['read', '1']);
+  // Not done after six minutes: left to finish on the server
+  f = fakeCalls();
+  assert.deepEqual(await timeWithGemini(f.calls, 'tok', 1, POEM, false), { ok: false, error: 'slow' });
+  assert.equal(f.log.filter((c) => c[0] === 'read').length, POLL_FOR_MS / POLL_MS);
+});
+
+test('whatGeminiCouldNotDoIsSaid', async () => {
+  const said = async (answer, newText = false, submit) => (await timeWithGemini(fakeCalls({ answers: [answer], submit }).calls, 'tok', 1, POEM, newText));
+  // Failed this time: the lines timed before stayed (also when found so while asking again)
+  assert.deepEqual(await said({ status: 'done', lines: HAND, source: 'manual', text: POEM, kept: true }), { ok: false, error: 'kept' });
+  assert.deepEqual(await said({ status: 'done', lines: HAND, source: 'manual', text: POEM }), { ok: false, error: 'kept' });
+  assert.deepEqual(await said({ status: 'failed', text: POEM }), { ok: false, error: 'failed' });
+  assert.deepEqual(await said({ status: 'none', text: POEM }), { ok: false, error: 'busy' });
+  assert.deepEqual(await said({ status: 'none', text: '' }), { ok: false, error: 'words' });
+  for (const [reason, error] of [['sign-in', 'session'], ['guest', 'session'], ['too-long', 'too-long'], ['busy', 'busy'], ['limit-site', 'unavailable'], ['unavailable', 'unavailable']]) {
+    assert.deepEqual(await said({ status: 'blocked', reason, text: POEM }), { ok: false, error }, reason);
+  }
+  // Words not kept: Gemini is not asked
+  for (const [submit, error] of [[{ ok: false, error: 'sign-in' }, 'session'], [{ ok: false, error: 'short' }, 'words'], [{ ok: false, error: 'unavailable' }, 'words'], [{ ok: true, status: 'pending' }, 'session']]) {
+    const f = fakeCalls({ submit });
+    assert.deepEqual(await timeWithGemini(f.calls, 'tok', 1, POEM, true), { ok: false, error }, JSON.stringify(submit));
+    assert.deepEqual(f.log.map((c) => c[0]), ['submit']);
+  }
+  // Every one said in Arabic
+  for (const error of ['busy', 'failed', 'kept', 'too-long', 'session', 'words', 'slow', 'unavailable']) assert.match(GEMINI_SAID[error], /[\u0600-\u06FF]/, error);
+});
+
+/** The studio's calls answered by the site's own functions, with no file for Gemini to hear */
+async function siteAnswers() {
+  const { onRequestPost: submitApi } = await import('../../functions/api/lyrics-submit.js');
+  const env = { SUPABASE_SERVICE_ROLE_KEY: 's', GEMINI_API_KEY: 'k', R2: { get: async () => null, put: async () => {}, list: async () => ({ objects: [] }) } };
+  const supabase = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (!u.startsWith('/api/')) return supabase(url, init);
+    const request = new Request(`https://x${u}`, init);
+    if (u.startsWith('/api/lyrics-submit')) return submitApi({ env, request });
+    if (u.startsWith('/api/lyrics')) return (init.method === 'POST' ? lyricsApi.onRequestPost : lyricsApi.onRequestGet)({ env, request });
+    throw new Error(`unexpected ${u}`);
+  };
+  return { submit: (id, token, text) => submitLyrics(id, token, text), request: requestLyrics, read: readLyrics, wait: async () => {} };
+}
+
+test('theStudiosGeminiGoesThroughTheSitesOwnFunctions', async () => {
+  // Timed by hand, timed again by the admin, and Gemini fails: the hand's lines stay
+  let d = library();
+  Object.assign(d.track, { lyrics_status: 'done', synced_lyrics: HAND, lyrics_sync_source: 'manual', lyrics_updated_at: '2026-12-01T00:00:00Z' });
+  assert.deepEqual(await timeWithGemini(await siteAnswers(), 't', 1, POEM, false), { ok: false, error: 'kept' });
+  assert.deepEqual(d.track.synced_lyrics, HAND);
+  assert.equal(d.track.lyrics_status, 'done');
+  assert.equal(d.track.lyrics_sync_source, 'manual');
+  // It was asked by force: the lock was taken on a track already timed
+  assert.ok(d.calls.some((c) => c.method === 'PATCH' && c.body?.lyrics_status === 'processing'));
+  // New words: kept as the track's at once, then Gemini is asked (and fails here)
+  d = library();
+  const words = 'يا حسين\nيا مظلوم\nيا غريب الدار';
+  assert.deepEqual(await timeWithGemini(await siteAnswers(), 't', 1, words, true), { ok: false, error: 'failed' });
+  assert.equal(d.track.lyrics, words);
+  assert.equal(d.track.lyrics_status, 'failed');
+  assert.equal(d.track.lyrics_sync_source, null);
+  // Only the admin: a member's request by force is refused, and their words wait for review
+  d = library({ caller: { id: 'u1' } });
+  Object.assign(d.track, { lyrics_status: 'done', synced_lyrics: HAND, lyrics_sync_source: 'manual', lyrics_updated_at: '2026-12-01T00:00:00Z' });
+  assert.deepEqual(await timeWithGemini(await siteAnswers(), 't', 1, POEM, false), { ok: false, error: 'session' });
+  assert.equal(d.calls.some((c) => c.method === 'PATCH'), false);
+});
+
+test('theStudioOffersGeminiAndTimingByHand', () => {
+  const page = read('src/app/studio/page.tsx');
+  // Through the site's own calls
+  assert.match(page, /const GEMINI_CALLS: GeminiCalls = \{[\s\S]*?submitLyrics\(trackId, accessToken, text\)[\s\S]*?request: requestLyrics,[\s\S]*?read: readLyrics,/);
+  assert.match(page, /timeWithGemini\(GEMINI_CALLS, await token\(\), id, sent, newText\)/);
+  // Asked before what was timed is replaced; then put up for review
+  assert.match(page, /current\.current\.length && !window\.confirm\('سيستبدل Gemini توقيت السطور الحالي\. هل تتابع؟'\)/);
+  assert.match(page, /setGemini\(\{ status: 'ok', lines: fresh\.length \}\);\s*setTab\('review'\);/);
+  // Both ways, on the words and in an empty review
+  assert.equal(page.match(/<TimeButtons /g).length, 2);
+  assert.match(page, /'وقّت بـ Gemini'/);
+  assert.match(page, /توقيت يدوي/);
+  // Nothing saved or changed by hand while Gemini works
+  assert.match(page, /disabled=\{saving \|\| working \|\|/);
+  assert.match(page, /if \(changed === was \|\| busy\.current\) return;/);
+  // In review a line tapped as it starts moves there, no further than its neighbours
+  assert.match(page, /apply\(nudge\(current\.current, i, when - s\.time\), when\)/);
+  // The gold is the gradient, never flat
+  assert.doesNotMatch(read('src/app/studio/studio.css'), /#e9c45f|#d9b546|#c9a227|#d4af37/i);
+});
+
+test('linesAreCountedAsArabicCountsThem', () => {
+  const ar = new Intl.NumberFormat('ar-u-nu-arab').format;
+  assert.equal(lineCount(1, ar), 'سطر واحد');
+  assert.equal(lineCount(2, ar), 'سطران');
+  assert.equal(lineCount(3, ar), '٣ أسطر');
+  assert.equal(lineCount(10, ar), '١٠ أسطر');
+  assert.equal(lineCount(11, ar), '١١ سطراً');
+  assert.equal(lineCount(54, ar), '٥٤ سطراً');
+  assert.equal(lineCount(100, ar), '١٠٠ سطر');
+  assert.equal(lineCount(103, ar), '١٠٣ أسطر');
+  assert.equal(lineCount(0), '0 سطر');
 });
 
 // ─── An app of its own ──────────────────────────────────────────────────────
