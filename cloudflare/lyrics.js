@@ -131,6 +131,17 @@ export const RESPONSE_SCHEMA = {
 
 const THINKING_LEVELS = new Set(['MINIMAL', 'LOW', 'MEDIUM', 'HIGH']);
 
+/**
+ * How much [model] thinks first, for its request's generationConfig; null:
+ * as the model likes. 2.5 Flash thinks by default, and heard no better for
+ * it; 3.x is given a level only when one is set (it refuses a budget)
+ */
+export function thinkingConfig(model, thinkingLevel = DEFAULT_THINKING) {
+  if (/^gemini-2\.5-flash/.test(model)) return { thinkingBudget: 0 };
+  if (/^gemini-3/.test(model) && THINKING_LEVELS.has(thinkingLevel)) return { thinkingLevel };
+  return null;
+}
+
 /** The request for one file already uploaded to Gemini, with the lines written for it */
 export function generateRequest(model, fileUri, mimeType, units, thinkingLevel = DEFAULT_THINKING) {
   const generationConfig = {
@@ -139,10 +150,8 @@ export function generateRequest(model, fileUri, mimeType, units, thinkingLevel =
     responseMimeType: 'application/json',
     responseSchema: RESPONSE_SCHEMA,
   };
-  // 2.5 Flash thinks by default, and heard no better for it; 3.x is given a
-  // level only when one is set (it refuses a budget)
-  if (/^gemini-2\.5-flash/.test(model)) generationConfig.thinkingConfig = { thinkingBudget: 0 };
-  else if (/^gemini-3/.test(model) && THINKING_LEVELS.has(thinkingLevel)) generationConfig.thinkingConfig = { thinkingLevel };
+  const thinking = thinkingConfig(model, thinkingLevel);
+  if (thinking) generationConfig.thinkingConfig = thinking;
   return {
     contents: [{ role: 'user', parts: [{ fileData: { mimeType, fileUri } }, { text: promptFor(units) }] }],
     generationConfig,
@@ -320,9 +329,27 @@ const REFUSED = new Set(['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTEN
  * uploaded copy is deleted from Google's servers in every case once it has
  * been read.
  */
-export async function alignLyrics({ apiKey, model = DEFAULT_MODEL, thinkingLevel = DEFAULT_THINKING, units, body, size, mimeType, name, fetchImpl = fetch, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+export async function alignLyrics({ model = DEFAULT_MODEL, thinkingLevel = DEFAULT_THINKING, units, ...rest }) {
   if (!/^[a-z0-9][a-z0-9.-]{0,80}$/.test(model)) throw new LyricsError('bad model name');
   if (!Array.isArray(units) || !units.length) throw new LyricsError('no written lines');
+  const { value } = await askAboutAudio({
+    ...rest,
+    model,
+    request: (fileUri, fileType) => generateRequest(model, fileUri, fileType, units, thinkingLevel),
+  });
+  return value;
+}
+
+/**
+ * One audio file put to Gemini: streamed (body, of [size] bytes) into a
+ * resumable upload, asked with [request] (fileUri, mimeType) => the
+ * generateContent body, and deleted from Google's servers in every case once
+ * it has been read. Returns { value: the JSON it answered, usage: its
+ * usageMetadata }. alignLyrics times written lines with it; the search's
+ * transcripts (cloudflare/transcribe.js) are asked with it too.
+ */
+export async function askAboutAudio({ apiKey, model, request, body, size, mimeType, name, fetchImpl = fetch, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+  if (!/^[a-z0-9][a-z0-9.-]{0,80}$/.test(model)) throw new LyricsError('bad model name');
   const key = { 'x-goog-api-key': apiKey };
   const call = async (url, init) => {
     try {
@@ -371,12 +398,13 @@ export async function alignLyrics({ apiKey, model = DEFAULT_MODEL, thinkingLevel
     if (file.state === 'FAILED') throw new LyricsError('Gemini could not read the file');
     if (file.state === 'PROCESSING') throw new LyricsError('file still processing', { retry: true });
 
-    // 4. The times. Gemini is often busy for a moment (503, 429): the file is
-    // already there, so it is asked twice more, after 5 and 15 seconds
+    // 4. The answer (the times, or the words heard). Gemini is often busy
+    // for a moment (503, 429): the file is already there, so it is asked
+    // twice more, after 5 and 15 seconds
     const ask = () => call(`${GEMINI_BASE}/v1beta/models/${model}:generateContent`, {
       method: 'POST',
       headers: { ...key, 'content-type': 'application/json' },
-      body: JSON.stringify(generateRequest(model, file.uri, file.mimeType || mimeType, units, thinkingLevel)),
+      body: JSON.stringify(request(file.uri, file.mimeType || mimeType)),
     });
     let res = await ask();
     for (const pause of BUSY_PAUSES) {
@@ -391,11 +419,13 @@ export async function alignLyrics({ apiKey, model = DEFAULT_MODEL, thinkingLevel
     if (!candidate) throw new LyricsError('no answer', { retry: true });
     if (REFUSED.has(candidate.finishReason)) throw new LyricsError(`stopped: ${candidate.finishReason}`);
     const text = (candidate.content?.parts ?? []).map((p) => p.text ?? '').join('');
+    let value;
     try {
-      return JSON.parse(text);
+      value = JSON.parse(text);
     } catch {
       throw new LyricsError('answer is not JSON');
     }
+    return { value, usage: answer.usageMetadata ?? null };
   } finally {
     // Never left on Google's servers (they would go by themselves in 48 hours)
     await call(`${GEMINI_BASE}/v1beta/${file.name}`, { method: 'DELETE', headers: key }).catch(() => {});

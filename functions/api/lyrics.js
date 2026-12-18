@@ -212,8 +212,8 @@ export async function timeTrack(env, id, caller, force = false) {
   }
 }
 
-/** The track's file as a stream of known length; LyricsError (not to retry) when it is missing */
-async function openAudio(env, source) {
+/** The track's file as a stream of known length; LyricsError (not to retry) when it is missing (heard for search too: functions/api/admin/transcribe-pilot.js) */
+export async function openAudio(env, source) {
   if (source.kind === 'r2') {
     const object = await env.R2.get(source.key);
     if (!object) throw new LyricsError('file missing');
