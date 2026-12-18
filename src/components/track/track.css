@@ -160,21 +160,6 @@
   .track-hero-main { grid-template-columns: 1fr; }
 }
 
-/* ---------- Lyrics ---------- */
-.track-lyrics h2 {
-  font-size: var(--text-2xl);
-  font-weight: 800;
-  margin-bottom: 16px;
-}
-.track-lyrics p {
-  max-width: 36em;
-  font-family: var(--font-reading), var(--font-family);
-  font-size: var(--text-xl);
-  line-height: 2.1;
-  white-space: pre-line;
-  color: var(--text-bright);
-}
-
 /* ---------- Missing ---------- */
 .track-missing {
   min-height: 60vh;

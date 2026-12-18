@@ -202,7 +202,6 @@ export default function TrackClient() {
   const album = typeof row.album === 'string' ? row.album.trim() : '';
   const duration = formatDuration(row.duration);
   const listens = Number(row.listen_count) || 0;
-  const lyrics = typeof row.lyrics === 'string' ? row.lyrics.trim() : '';
   const upNext = queue.slice(1, 6);
   const releaseRest = related.release.filter(r => String(r.id) !== track.id);
 
@@ -284,13 +283,8 @@ export default function TrackClient() {
       </section>
       </div>
 
-      {lyrics ? (
-        <section className="track-lyrics" aria-labelledby="track-lyrics-title">
-          <h2 id="track-lyrics-title">الكلمات</h2>
-          <p>{lyrics}</p>
-        </section>
-      ) : null}
-
+      {/* The poem's words are not shown here, only in the player (its lyrics panel); the
+          owner still edits them under «تعديل المقطع» */}
       {releaseRest.length > 0 ? (
         <Shelf title={`من ${album}`} href={reciterId ? `/reciter?id=${reciterId}&album=${encodeURIComponent(album)}` : undefined}>
           {releaseRest.map(r => <TrackCard key={r.id} item={r} />)}
