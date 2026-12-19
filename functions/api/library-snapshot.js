@@ -11,13 +11,13 @@
 //                          doesn't match; a file is written once, never replaced.
 // POST { pointer, force }  → moves the pointer to files already written, once
 //                          they are checked again (names, sizes, SHA-256, and no
-//                          far fewer tracks than before unless forced); files no
-//                          pointer has named for two days are then removed.
+//                          far fewer tracks than before unless forced); then only
+//                          the newest three of each file stay in the bucket.
 import { json } from '../../cloudflare/server-api.js';
 import { githubWorkflowCaller } from '../../cloudflare/github-oidc.js';
 import {
   PREFIX, POINTER_KEY, CHANGED_KEY, MAX_FILE_BYTES, IMMUTABLE, POINTER_CACHE, JSON_TYPE,
-  parseFileName, fileName, isSha, checkPointer,
+  parseFileName, fileName, isSha, checkPointer, oldFiles,
 } from '../../cloudflare/library_snapshot.js';
 
 const WORKFLOW = {
@@ -26,7 +26,6 @@ const WORKFLOW = {
   workflow: '.github/workflows/library-snapshot.yml',
   ref: 'refs/heads/main',
 };
-const KEEP_OLD_MS = 2 * 24 * 60 * 60 * 1000;
 
 async function allowed(request, env) {
   if (!env.R2) return json({ error: 'R2 binding is not configured' }, 500);
@@ -112,21 +111,18 @@ export async function onRequestPost({ request, env }) {
   return json({ ok: true, tracks: pointer.tracks.count, reciters: pointer.reciters.count, removed });
 }
 
-// Files neither pointer names, written more than two days ago (an app that has
-// just read the previous pointer still finds its files)
-async function removeOld(env, pointers, now = Date.now()) {
-  const named = new Set();
-  for (const p of pointers) for (const kind of ['tracks', 'reciters']) if (p?.[kind]?.sha256) named.add(fileName(kind, p[kind].sha256));
-  const old = [];
+// Of each file, only the newest three stay (the ones the current and previous
+// pointers name always among them: an app that has just read the previous
+// pointer still finds its files); the rest are removed
+async function removeOld(env, pointers) {
+  const objects = [];
   let cursor;
   do {
     const page = await env.R2.list({ prefix: PREFIX, cursor, limit: 1000 });
-    for (const o of page.objects) {
-      const name = o.key.slice(PREFIX.length);
-      if (parseFileName(name) && !named.has(name) && now - o.uploaded.getTime() > KEEP_OLD_MS) old.push(o.key);
-    }
+    objects.push(...page.objects);
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
-  if (old.length) await env.R2.delete(old);
+  const old = oldFiles(objects, pointers);
+  for (let i = 0; i < old.length; i += 1000) await env.R2.delete(old.slice(i, i + 1000));
   return old.length;
 }

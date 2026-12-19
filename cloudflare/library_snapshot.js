@@ -25,6 +25,10 @@
 // (library/v1/changed.json, see db() in server-api.js), so the next run reads
 // the library again; tracks added straight into the database are seen by
 // their ids, and everything else by the full reading every few hours.
+//
+// Each time the pointer moves, the bucket keeps only the newest three of each
+// file (the ones the current and previous pointers name always among them) and
+// removes the rest, so old versions never pile up.
 // (tests: scripts/site/library_snapshot.test.mjs)
 
 export const PUBLIC_BASE = 'https://soutalahzan.com/';
@@ -43,6 +47,7 @@ export const REFRESH_MS = 3 * 60 * 60 * 1000; // read in full at least this ofte
 export const NEW_BEFORE_REBUILD = 200; // the apps ask the database for tracks added since; read again before there are many
 export const APPS_TRUST_MS = 24 * 60 * 60 * 1000; // a pointer not checked for this long: the apps read the database instead
 export const MAX_FILE_BYTES = 40 * 1024 * 1024;
+export const KEEP_VERSIONS = 3; // of each file, the newest kept in the bucket; the rest are removed
 
 export const IMMUTABLE = 'public, max-age=31536000, immutable';
 export const POINTER_CACHE = 'public, max-age=60';
@@ -59,6 +64,26 @@ export const fileUrl = (name) => `${PUBLIC_BASE}${PREFIX}${name}`;
 export function parseFileName(name) {
   const m = FILE_NAME.exec(String(name || ''));
   return m ? { kind: m[1], prefix: m[2] } : null;
+}
+
+/**
+ * The keys of the files to remove from the bucket's [objects] ({ key, uploaded }):
+ * of each kind all but [keep], the files [pointers] name (the current one first)
+ * always among those kept, then the newest. Nothing else in the bucket is touched.
+ */
+export function oldFiles(objects, pointers, keep = KEEP_VERSIONS) {
+  const named = [];
+  for (const p of pointers) for (const kind of ['tracks', 'reciters']) if (isSha(p?.[kind]?.sha256)) named.push(fileName(kind, p[kind].sha256));
+  const rank = (name) => (named.includes(name) ? named.indexOf(name) : named.length);
+  const remove = [];
+  for (const kind of ['tracks', 'reciters']) {
+    const files = objects
+      .filter((o) => typeof o?.key === 'string' && o.key.startsWith(PREFIX) && parseFileName(o.key.slice(PREFIX.length))?.kind === kind)
+      .map((o) => ({ key: o.key, name: o.key.slice(PREFIX.length), at: o.uploaded instanceof Date ? o.uploaded.getTime() : 0 }));
+    files.sort((a, b) => rank(a.name) - rank(b.name) || b.at - a.at);
+    remove.push(...files.slice(Math.max(keep, 1)).map((f) => f.key));
+  }
+  return remove;
 }
 
 /** The row with only [columns], in their order (a column the row lacks is left out). */

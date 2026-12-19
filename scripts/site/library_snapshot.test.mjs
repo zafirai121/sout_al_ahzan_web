@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import {
   TRACK_COLUMNS, MIN_TRACKS, REFRESH_MS, NEW_BEFORE_REBUILD, POINTER_KEY, CHANGED_KEY, PREFIX, IMMUTABLE, POINTER_CACHE,
   checkTracks, checkReciters, contentHash, decide, keepsFiles, checkPointer, changesLibrary, sha256Hex, fileName, fileUrl,
+  oldFiles, KEEP_VERSIONS,
 } from '../../cloudflare/library_snapshot.js';
 
 const root = new URL('../../', import.meta.url);
@@ -193,6 +194,28 @@ test('theSitesChangesToTracksLeaveTheMarkAndTheWordsDoNot', async () => {
   assert.equal((await db(broken, 'audio_library?id=eq.5', { method: 'DELETE' })).status, 200);
 });
 
+test('ofEachFileOnlyTheNewestThreeStayThePointersOnesAlwaysAmongThem', () => {
+  const sha = (n) => String(n).padStart(2, '0').repeat(32);
+  const at = (hoursAgo) => new Date(NOW - hoursAgo * HOUR);
+  const key = (kind, n) => PREFIX + fileName(kind, sha(n));
+  const objects = [
+    ...[[1, 30], [2, 24], [3, 12], [4, 6], [5, 3], [6, 1]].map(([n, h]) => ({ key: key('tracks', n), uploaded: at(h) })),
+    { key: key('reciters', 7), uploaded: at(30) }, { key: key('reciters', 8), uploaded: at(1) },
+    { key: POINTER_KEY, uploaded: at(50) }, { key: CHANGED_KEY, uploaded: at(50) },
+    { key: `${PREFIX}notes.txt`, uploaded: at(50) }, { key: 'cutouts/index.json', uploaded: at(50) },
+  ];
+  // The pointers name older files (2 now, 4 before; 5 and 6 written by runs whose pointer never moved): kept, with the newest
+  const now = { tracks: { sha256: sha(2) }, reciters: { sha256: sha(7) } };
+  const before = { tracks: { sha256: sha(4) }, reciters: { sha256: sha(7) } };
+  assert.deepEqual(oldFiles(objects, [now, before]).sort(), [key('tracks', 1), key('tracks', 3), key('tracks', 5)].sort());
+  // No pointer yet: the newest three
+  assert.deepEqual(oldFiles(objects, [null, null]).sort(), [key('tracks', 1), key('tracks', 2), key('tracks', 3)].sort());
+  // Two kept: the current and the previous
+  assert.deepEqual(oldFiles(objects, [now, before], 2).sort(), [1, 3, 5, 6].map((n) => key('tracks', n)).sort());
+  // Never anything but the files
+  assert.equal(oldFiles(objects, [now, before], 1).some((k) => !/\/(tracks|reciters)-[0-9a-f]{16}\.json$/.test(k)), false);
+});
+
 // ---------- The endpoint: only the workflow, files checked, the pointer moved last ----------
 
 const ISSUER = 'https://token.actions.githubusercontent.com';
@@ -310,21 +333,31 @@ test('thePointerMovesOnlyToFilesWrittenAndChecked', async () => {
   assert.equal((await post(fewer.pointer, true)).body.ok, true);
 });
 
-test('filesNoPointerNamesAreRemovedAfterTwoDays', async () => {
+test('eachTimeThePointerMovesOnlyTheNewestThreeOfEachFileStay', async () => {
   const { r2, env } = siteWorld();
-  const old = await filesFor(library(1100));
-  const before = await filesFor(library(1150));
-  const now = await filesFor(library(1200));
-  for (const f of [old.tracks, before.tracks, before.reciters, now.tracks]) await upload(env, f);
-  const threeDaysAgo = new Date(Date.now() - 3 * 24 * HOUR);
-  for (const f of [old.tracks, before.tracks]) r2.objects.get(PREFIX + f.name).uploaded = threeDaysAgo;
-  await r2.put(CHANGED_KEY, '{}', { uploaded: threeDaysAgo });
+  await r2.put(CHANGED_KEY, '{}');
   const post = (pointer) => ask(env, 'POST', { body: JSON.stringify({ pointer }), headers: { 'content-type': 'application/json' } });
-  assert.equal((await post(before.pointer)).body.removed, 1); // the oldest, named by no pointer
-  assert.equal((await post({ ...now.pointer, reciters: before.pointer.reciters })).body.removed, 0); // the one before stays a while
-  assert.equal(r2.objects.has(PREFIX + old.tracks.name), false);
-  assert.equal(r2.objects.has(PREFIX + before.tracks.name), true);
-  assert.equal(r2.objects.has(CHANGED_KEY), true);
+  const kept = (kind) => [...r2.objects.keys()].filter((k) => k.startsWith(`${PREFIX}${kind}-`));
+  const versions = [];
+  for (let i = 0; i < 6; i++) {
+    const v = await filesFor(library(1100 + i * 10));
+    for (const f of [v.tracks, v.reciters]) await upload(env, f);
+    r2.objects.get(PREFIX + v.tracks.name).uploaded = new Date(Date.now() - (10 - i) * HOUR);
+    const answer = (await post(v.pointer)).body;
+    assert.equal(answer.ok, true);
+    assert.equal(answer.removed, i >= KEEP_VERSIONS ? 1 : 0, `version ${i + 1}`);
+    assert.equal(kept('tracks').length, Math.min(i + 1, KEEP_VERSIONS), `version ${i + 1}`);
+    assert.ok(r2.objects.has(PREFIX + v.tracks.name), 'the current file stays');
+    if (i > 0) assert.ok(r2.objects.has(PREFIX + versions[i - 1].tracks.name), 'the previous one stays (an app may have just read it)');
+    versions.push(v);
+  }
+  for (const v of versions.slice(0, 3)) assert.equal(r2.objects.has(PREFIX + v.tracks.name), false);
+  // The reciters, never changed: one file all along; the pointer and the mark untouched
+  assert.equal(kept('reciters').length, 1);
+  assert.ok(r2.objects.has(POINTER_KEY) && r2.objects.has(CHANGED_KEY));
+  // Only the listen counts checked again (same files): nothing more removed
+  assert.equal((await post({ ...versions[5].pointer, checked_at: iso(Date.now()) })).body.removed, 0);
+  assert.equal(kept('tracks').length, KEEP_VERSIONS);
 });
 
 // ---------- The script, end to end against the endpoint and a database ----------
