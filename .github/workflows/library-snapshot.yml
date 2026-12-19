@@ -1,0 +1,52 @@
+name: Library files
+
+# The library as files on soutalahzan.com (library/v1/), read by the apps
+# instead of the database's pages each time they open
+# (cloudflare/library_snapshot.js, scripts/library-snapshot.mjs). Every ten
+# minutes it counts what changed (a few bytes from the database) and reads the
+# library again only when needed: the files three hours old, a track or reciter
+# changed on the site, a track removed or hidden, or many added. What it read
+# is checked before the files are uploaded and the pointer moved; anything
+# wrong leaves the previous files in place. It proves who it is to
+# /api/library-snapshot with GitHub's OpenID Connect token; no secret is kept
+# here. "force" (by hand) reads and writes whatever the counts, e.g. after a
+# large deletion that was meant.
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  push:
+    branches: [main]
+    paths: ['.github/workflows/library-snapshot.yml', 'scripts/library-snapshot.mjs', 'cloudflare/library_snapshot.js', 'functions/api/library-snapshot.js']
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Read and write the files whatever the counts'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: library-snapshot
+  cancel-in-progress: false
+
+jobs:
+  files:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            cloudflare
+            scripts/library-snapshot.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Make the library's files when needed
+        env:
+          FORCE: ${{ inputs.force && 'true' || 'false' }}
+        run: node scripts/library-snapshot.mjs

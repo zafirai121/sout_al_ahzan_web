@@ -4,6 +4,7 @@
 // decide what they may do, and only then act with the service key (Pages
 // secret SUPABASE_SERVICE_ROLE_KEY — it never leaves the server).
 import { SUPABASE_URL, SUPABASE_KEY } from './seo.js';
+import { changesLibrary, markLibraryChanged } from './library_snapshot.js';
 
 export const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
@@ -25,8 +26,19 @@ export async function getCaller(request) {
   return { uid: user.id, isAdmin: user.app_metadata?.role === 'admin', isAnonymous: user.is_anonymous === true };
 }
 
-// fetch() against Supabase REST as the service role
+// fetch() against Supabase REST as the service role. A change to what the
+// library's files hold (tracks and reciters, see library_snapshot.js) leaves
+// the mark that has them made again within minutes.
 export function db(env, path, init = {}) {
+  const sent = request(env, path, init);
+  if (!changesLibrary(path, init)) return sent;
+  return sent.then(async (res) => {
+    if (res.ok) await markLibraryChanged(env);
+    return res;
+  });
+}
+
+function request(env, path, init) {
   return fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
     ...init,
     headers: {
