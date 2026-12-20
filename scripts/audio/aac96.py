@@ -19,7 +19,7 @@ library file and the audio as anyone can, and writes only in --out:
 
 Each new file is checked: AAC audio only, no picture, the index at the start
 (+faststart: plays while it downloads), as long as the original. A source
-already at 128 kbps or less is left as it is (nothing to gain).
+already at 160 kbps or less is left as it is (little to gain).
 
 Needs Python 3.9+ and ffmpeg/ffprobe on the PATH; nothing else to install.
 (tests: scripts/audio/test_aac96.py)
