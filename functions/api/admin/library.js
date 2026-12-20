@@ -45,6 +45,7 @@ import { SUPABASE_URL } from '../../../cloudflare/seo.js';
 import { githubWorkflowCaller } from '../../../cloudflare/github-oidc.js';
 import { bucketKeyOf as keyOf, secondsOf } from '../../../cloudflare/recordings.js';
 import { removeTrack } from '../../../cloudflare/copies.js';
+import { thumbKeys } from '../../../cloudflare/thumbs.js';
 
 const WORKFLOW = {
   audience: 'soutalahzan-library',
@@ -162,7 +163,7 @@ async function handle({ request, env }) {
       }
       remove.push(key);
     }
-    if (remove.length) await env.R2.delete([...remove, ...remove.map((k) => `thumbs/640/${k}`)]);
+    if (remove.length) await env.R2.delete([...remove, ...remove.flatMap(thumbKeys)]);
     return json({ deleted: remove, kept });
   }
 

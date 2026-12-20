@@ -1,8 +1,8 @@
 name: Cover thumbnails
 
-# The small copy of each cover (scripts/thumbs.mjs): made for the covers that
-# have none yet, when this changes, every three hours (for new uploads) and by
-# hand. It proves who it is to /api/thumbs with GitHub's OpenID Connect token.
+# The small copies of each cover, 640, 384 and 192 px (scripts/thumbs.mjs,
+# cloudflare/thumbs.js): made for the covers that lack one, when this changes,
+# every three hours (for new uploads) and by hand. It proves who it is to /api/thumbs with GitHub's OpenID Connect token.
 # Then every new track still without a reciter page is put on one, the page
 # made for a reciter new to the library (scripts/link-reciters.mjs).
 on:

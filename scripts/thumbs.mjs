@@ -1,7 +1,9 @@
-// Makes the small copy of every cover on soutalahzan.com that has none yet
-// (WebP, shorter side 640 px, never enlarged) and stores it beside the cover
-// through /api/thumbs. Run by .github/workflows/thumbs.yml; needs sharp and a
-// GitHub Actions OpenID Connect token (id-token: write).
+// Makes the small copies of every cover on soutalahzan.com that lacks one
+// (WebP, shorter side 640, 384 and 192 px, never enlarged; the sizes of
+// cloudflare/thumbs.js) and stores them beside the cover through /api/thumbs:
+// the cover read once for all its missing sizes. Run by .github/workflows/
+// thumbs.yml; needs sharp and a GitHub Actions OpenID Connect token
+// (id-token: write).
 import sharp from 'sharp';
 
 const SITE = 'https://web.soutalahzan.com';
@@ -9,7 +11,7 @@ const OWN = 'https://soutalahzan.com/';
 const SUPABASE = 'https://ckhtndmrcypkqrpjlzli.supabase.co/rest/v1';
 const KEY = 'sb_publishable_8jeopxp1S7VUh8hj0B6syA_4rSIaJuN';
 const AUDIENCE = 'soutalahzan-thumbs';
-const SIDE = 640;
+const SIZES = [640, 384, 192];
 const QUALITY = 82;
 const AT_ONCE = 6;
 
@@ -54,16 +56,20 @@ function ourCovers(links) {
   return covers;
 }
 
-// The endpoint answers once Cloudflare has deployed it (a push runs this too)
-async function existing() {
+// The covers that have a copy of [size]. The endpoint answers once Cloudflare
+// has deployed it (a push runs this too)
+async function existing(size) {
   for (let attempt = 0; ; attempt++) {
     const keys = new Set();
     let cursor = '';
     let res;
     do {
-      res = await fetch(`${SITE}/api/thumbs${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`, { headers: { authorization: `Bearer ${await bearer()}` } });
+      res = await fetch(`${SITE}/api/thumbs?size=${size}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, { headers: { authorization: `Bearer ${await bearer()}` } });
       if (!res.ok) break;
       const page = await res.json();
+      // The endpoint from before the sizes answers the 640 list whatever is asked
+      // (and would store any size as the 640 one): waited out like a missing one
+      if (page.size !== size) { res = { ok: false, status: 'without sizes', text: async () => '' }; break; }
       page.keys.forEach((k) => keys.add(k));
       cursor = page.cursor || '';
     } while (cursor);
@@ -76,31 +82,40 @@ async function existing() {
 
 const links = [...(await rows('audio_library')), ...(await rows('reciters'))].map((r) => r.image_url);
 const covers = ourCovers(links);
-const done = await existing();
-const todo = [...covers].filter(([key]) => !done.has(key));
-console.log(`${covers.size} covers, ${done.size} small copies already, ${todo.length} to make`);
+const done = new Map();
+for (const size of SIZES) done.set(size, await existing(size));
+// Each cover with the sizes it still lacks
+const todo = [...covers]
+  .map(([key, url]) => [key, url, SIZES.filter((size) => !done.get(size).has(key))])
+  .filter(([, , sizes]) => sizes.length);
+console.log(`${covers.size} covers; already made: ${SIZES.map((s) => `${s}px ${done.get(s).size}`).join(', ')}; ${todo.length} covers lack one`);
 
-const result = { made: 0, missing: 0, failed: 0, bytesBefore: 0, bytesAfter: 0 };
+const result = { made: 0, copies: 0, missing: 0, failed: 0, bytesBefore: 0, bytesAfter: Object.fromEntries(SIZES.map((s) => [s, 0])) };
 const failures = [];
-async function make([key, url]) {
+async function make([key, url, sizes]) {
   const res = await fetch(url);
   if (res.status === 404) { result.missing++; return; }
   if (!res.ok) throw new Error(`cover ${res.status}`);
   const original = Buffer.from(await res.arrayBuffer());
-  const small = await sharp(original, { failOn: 'none' })
-    .rotate()
-    .resize({ width: SIDE, height: SIDE, fit: 'outside', withoutEnlargement: true })
-    .webp({ quality: QUALITY })
-    .toBuffer();
-  const put = await fetch(`${SITE}/api/thumbs?for=${encodeURIComponent(url)}`, {
-    method: 'POST',
-    headers: { authorization: `Bearer ${await bearer()}`, 'content-type': 'image/webp' },
-    body: small,
-  });
-  if (!put.ok) throw new Error(`store ${put.status} ${(await put.text()).slice(0, 120)}`);
+  for (const size of sizes) {
+    const small = await sharp(original, { failOn: 'none' })
+      .rotate()
+      .resize({ width: size, height: size, fit: 'outside', withoutEnlargement: true })
+      .webp({ quality: QUALITY })
+      .toBuffer();
+    const put = await fetch(`${SITE}/api/thumbs?for=${encodeURIComponent(url)}&size=${size}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${await bearer()}`, 'content-type': 'image/webp' },
+      body: small,
+    });
+    if (!put.ok) throw new Error(`store ${size}px ${put.status} ${(await put.text()).slice(0, 120)}`);
+    const stored = (await put.json()).key || '';
+    if (!stored.startsWith(`thumbs/${size}/`)) throw new Error(`stored as ${stored}, not as the ${size}px copy`);
+    result.copies++;
+    result.bytesAfter[size] += small.length;
+  }
   result.made++;
   result.bytesBefore += original.length;
-  result.bytesAfter += small.length;
 }
 let next = 0;
 await Promise.all(Array.from({ length: AT_ONCE }, async () => {
@@ -116,6 +131,6 @@ await Promise.all(Array.from({ length: AT_ONCE }, async () => {
   }
 }));
 const mb = (b) => (b / 1048576).toFixed(1);
-console.log(`made ${result.made} (${mb(result.bytesBefore)} MB of covers → ${mb(result.bytesAfter)} MB), covers missing ${result.missing}, failed ${result.failed}`);
+console.log(`made ${result.copies} copies of ${result.made} covers (${mb(result.bytesBefore)} MB of covers → ${SIZES.map((s) => `${s}px ${mb(result.bytesAfter[s])} MB`).join(', ')}), covers missing ${result.missing}, failed ${result.failed}`);
 failures.slice(0, 30).forEach((f) => console.log('  ' + f));
 if (result.failed > Math.max(10, todo.length * 0.05)) process.exit(1);

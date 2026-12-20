@@ -5,6 +5,7 @@
 // when no other track or reciter uses them.
 import { db, quotedList } from './server-api.js';
 import { BUCKET_HOSTS, bucketKeyOf, playlistAfter } from './recordings.js';
+import { thumbKeys } from './thumbs.js';
 
 const AS_JSON = { httpMetadata: { contentType: 'application/json' } };
 
@@ -55,7 +56,7 @@ export async function removeTrack(env, row, kept) {
     const key = bucketKeyOf(link);
     if (!key || key.startsWith('thumbs/') || key.startsWith('backups/')) continue;
     if (await usedElsewhere(env, key, link)) continue;
-    files.push(key, `thumbs/640/${key}`);
+    files.push(key, ...thumbKeys(key));
   }
   if (files.length) await env.R2.delete(files);
   return { likes: likers.length, files: files.filter((k) => !k.startsWith('thumbs/')).length };
