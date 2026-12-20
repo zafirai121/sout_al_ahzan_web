@@ -1,5 +1,5 @@
 // Makes the small copies of every cover on soutalahzan.com that lacks one
-// (WebP, shorter side 640, 384 and 192 px, never enlarged; the sizes of
+// (WebP, shorter side 192, 384 and 640 px, never enlarged; the sizes of
 // cloudflare/thumbs.js) and stores them beside the cover through /api/thumbs:
 // the cover read once for all its missing sizes. Run by .github/workflows/
 // thumbs.yml; needs sharp and a GitHub Actions OpenID Connect token
@@ -11,7 +11,9 @@ const OWN = 'https://soutalahzan.com/';
 const SUPABASE = 'https://ckhtndmrcypkqrpjlzli.supabase.co/rest/v1';
 const KEY = 'sb_publishable_8jeopxp1S7VUh8hj0B6syA_4rSIaJuN';
 const AUDIENCE = 'soutalahzan-thumbs';
-const SIZES = [640, 384, 192];
+// Smallest first, the 640 copy last: an endpoint from before the sizes stores
+// any size as the 640 one, so the 640 copy written last is the right one
+const SIZES = [192, 384, 640];
 const QUALITY = 82;
 const AT_ONCE = 6;
 
@@ -97,6 +99,7 @@ async function make([key, url, sizes]) {
   if (res.status === 404) { result.missing++; return; }
   if (!res.ok) throw new Error(`cover ${res.status}`);
   const original = Buffer.from(await res.arrayBuffer());
+  const wrong = [];
   for (const size of sizes) {
     const small = await sharp(original, { failOn: 'none' })
       .rotate()
@@ -110,10 +113,12 @@ async function make([key, url, sizes]) {
     });
     if (!put.ok) throw new Error(`store ${size}px ${put.status} ${(await put.text()).slice(0, 120)}`);
     const stored = (await put.json()).key || '';
-    if (!stored.startsWith(`thumbs/${size}/`)) throw new Error(`stored as ${stored}, not as the ${size}px copy`);
+    // Told only once the other sizes are written (the 640 one last, see SIZES)
+    if (!stored.startsWith(`thumbs/${size}/`)) { wrong.push(`stored as ${stored}, not as the ${size}px copy`); continue; }
     result.copies++;
     result.bytesAfter[size] += small.length;
   }
+  if (wrong.length) throw new Error(wrong.join('; '));
   result.made++;
   result.bytesBefore += original.length;
 }

@@ -68,9 +68,15 @@ test('theThreeSizes', () => {
   assert.equal(thumbSize('100'), null);
   assert.equal(thumbSize('640px'), null);
   assert.deepEqual(thumbKeys('a/b.jpg'), ['thumbs/192/a/b.jpg', 'thumbs/384/a/b.jpg', 'thumbs/640/a/b.jpg']);
-  // The workflow runs on its own (copied out of the repository): the same sizes, written there
-  const sizes = /const SIZES = \[([^\]]+)\]/.exec(read('scripts/thumbs.mjs'))[1].split(',').map(Number);
-  assert.deepEqual([...sizes].sort((a, b) => a - b), THUMB_SIZES);
+  // The workflow runs on its own (copied out of the repository): the same sizes, written there,
+  // smallest first so the 640 copy is written last (an endpoint from before the sizes stores
+  // any size as the 640 one)
+  const script = read('scripts/thumbs.mjs');
+  const sizes = /const SIZES = \[([^\]]+)\]/.exec(script)[1].split(',').map(Number);
+  assert.deepEqual(sizes, THUMB_SIZES);
+  // A copy stored under the wrong size is told only after the others are written
+  assert.match(script, /wrong\.push\(/);
+  assert.match(script, /if \(wrong\.length\) throw/);
 });
 
 test('anUploaderStoresEachSizeApart', async () => {
@@ -114,8 +120,9 @@ test('theWorkflowNeverStoresASizeAsAnother', () => {
   // The list of the endpoint from before the sizes (no size in it) is waited out...
   assert.match(script, /if \(page\.size !== size\)/);
   assert.match(script, /\/api\/thumbs\?size=\$\{size\}/);
-  // ...and a copy stored anywhere but under its own size stops the run
-  assert.match(script, /if \(!stored\.startsWith\(`thumbs\/\$\{size\}\/`\)\) throw/);
+  // ...and a copy stored anywhere but under its own size fails that cover (once the
+  // others, the 640 one last, are written)
+  assert.match(script, /if \(!stored\.startsWith\(`thumbs\/\$\{size\}\/`\)\) \{ wrong\.push/);
   assert.match(script, /&size=\$\{size\}/);
 });
 
