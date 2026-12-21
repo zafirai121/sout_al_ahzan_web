@@ -16,7 +16,7 @@ export const startResizing = (e: React.MouseEvent, side: 'right' | 'left') => {
     } catch {}
   }
 
-  const initialWidth = parseInt(getComputedStyle(document.documentElement).getPropertyValue(VARIABLE[side])) || 350;
+  const initialWidth = parseInt(getComputedStyle(document.documentElement).getPropertyValue(VARIABLE[side])) || (isRight ? 260 : 280);
   let width = initialWidth;
 
   const handleMouseMove = (moveEvent: MouseEvent) => {

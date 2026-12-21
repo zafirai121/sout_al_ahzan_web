@@ -82,6 +82,7 @@
   padding: 14px;
   border-radius: var(--radius-md);
   background: var(--bg-highlight);
+  border: 1px solid var(--border-subtle);
 }
 .panel-card-head {
   display: flex;
@@ -94,7 +95,14 @@
 .panel-card-head button:hover { color: var(--text-bright); text-decoration: underline; }
 
 /* Its place kept while the cards under the track are read */
-.panel-loading { height: 220px; opacity: 0.6; }
+.panel-loading {
+  height: 220px;
+  background-color: rgba(255, 255, 255, 0.04);
+  background-image: linear-gradient(90deg, rgba(255, 255, 255, 0.03) 20%, rgba(255, 255, 255, 0.09) 50%, rgba(255, 255, 255, 0.03) 80%);
+  background-repeat: no-repeat;
+  background-size: 200% 100%;
+  animation: shimmer 1.6s ease-in-out infinite;
+}
 
 /* ---------- The words: in the cover's colour, the first lines fading out ---------- */
 .panel-lyrics {
@@ -121,6 +129,7 @@
   font-weight: 700;
   line-height: 1.9;
   color: var(--text-bright);
+  -webkit-mask-image: linear-gradient(#000 45%, transparent);
   mask-image: linear-gradient(#000 45%, transparent);
 }
 
@@ -250,7 +259,7 @@
   line-height: 1.35;
   color: var(--text-bright);
 }
-.panel-explore-sub { font-size: var(--text-xs); color: rgba(255, 255, 255, 0.7); }
+.panel-explore-sub { font-size: var(--text-xs); color: rgba(255, 255, 255, 0.82); }
 
 /* Similar: square covers, the title and the reciter under them */
 .panel-similar {
@@ -342,4 +351,8 @@
 }
 @media (hover: none), (pointer: coarse) {
   .panel-track-icon { opacity: 0.9; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .panel-loading { animation: none; }
+  .panel-explore img { transition: none; }
 }

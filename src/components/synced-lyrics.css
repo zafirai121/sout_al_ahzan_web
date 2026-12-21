@@ -3,17 +3,18 @@
    them keeps its place. */
 
 .lyrics-stage {
-  --lyrics-tint: #4a3b22;
+  --lyrics-tint: #2a2417;
   position: absolute;
   inset: 0;
   z-index: 20;
   display: flex;
   flex-direction: column;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
   overflow: hidden;
   color: var(--text-bright);
   /* The cover's colour at the top, fading into the page's dark */
-  background: linear-gradient(180deg, color-mix(in srgb, var(--lyrics-tint) 60%, var(--bg-panel)) 0%, var(--bg-panel) 80%);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--lyrics-tint) 58%, var(--bg-panel)) 0%, var(--bg-panel) 78%);
   animation: lyrics-in 0.25s ease;
 }
 @keyframes lyrics-in {
@@ -206,8 +207,15 @@
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
 }
-/* Room above the first line and below the last, so either can stand in the middle */
-.lyrics-scroller.has-lines { padding-top: 18vh; padding-top: 18dvh; padding-bottom: 45vh; padding-bottom: 45dvh; }
+/* Room above the first line and below the last, with soft top/bottom vertical fade */
+.lyrics-scroller.has-lines {
+  padding-top: 10vh;
+  padding-top: 10dvh;
+  padding-bottom: 42vh;
+  padding-bottom: 42dvh;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 10%, #000 88%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 10%, #000 88%, transparent 100%);
+}
 
 .lyrics-lines {
   list-style: none;
@@ -319,16 +327,22 @@
   flex-direction: column;
   gap: 18px;
   max-width: 920px;
-  padding-top: 18vh;
+  padding-top: 10dvh;
 }
 .lyrics-skeleton span {
   height: 30px;
   border-radius: 8px;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.06));
+  background-color: rgba(255, 255, 255, 0.04);
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.03) 20%,
+    rgba(255, 255, 255, 0.09) 50%,
+    rgba(255, 255, 255, 0.03) 80%
+  );
+  background-repeat: no-repeat;
   background-size: 200% 100%;
-  animation: lyrics-shimmer 1.4s ease-in-out infinite;
+  animation: shimmer 1.6s ease-in-out infinite;
 }
-@keyframes lyrics-shimmer { to { background-position: -200% 0; } }
 
 /* ---------- Phones and narrow windows ---------- */
 @media (max-width: 900px) {

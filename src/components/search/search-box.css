@@ -1,7 +1,7 @@
 /* The search box in the top bar and the list under it (SearchBox.tsx) */
 .sb {
   position: relative;
-  width: clamp(340px, 34vw, 540px);
+  width: clamp(240px, 32vw, 480px);
 }
 .sb-bar {
   display: flex;

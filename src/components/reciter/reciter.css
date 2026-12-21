@@ -19,9 +19,14 @@
   display: flex;
   align-items: flex-end;
   gap: 24px;
-  padding: 56px 24px 24px;
+  padding: 56px 24px 28px;
   background-color: var(--hero-main);
-  background-image: linear-gradient(transparent, rgba(0, 0, 0, 0.18));
+  background-image: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0.04) 0%,
+    rgba(0, 0, 0, 0.18) 60%,
+    color-mix(in srgb, var(--bg-panel) 48%, transparent) 100%
+  );
   transition: background-color 0.5s ease;
 }
 .reciter-portrait {
@@ -44,13 +49,13 @@
 .reciter-kind { font-size: var(--text-md); font-weight: 600; }
 .reciter-name {
   margin: 4px 0 14px;
-  font-size: clamp(44px, 8.5cqi, 96px);
+  font-size: clamp(28px, 5cqi, 56px);
   font-weight: 900;
-  line-height: 1.15;
+  line-height: 1.2;
   text-wrap: balance;
   overflow-wrap: anywhere;
 }
-.reciter-name.is-long { font-size: clamp(36px, 6cqi, 72px); }
+.reciter-name.is-long { font-size: clamp(24px, 4.2cqi, 46px); }
 .reciter-facts {
   display: flex;
   flex-wrap: wrap;
@@ -77,9 +82,14 @@
   position: absolute;
   top: 0;
   inset-inline: -24px;
-  height: 260px;
+  height: 280px;
   z-index: -1;
-  background: linear-gradient(color-mix(in srgb, var(--hero-main) 62%, #121212), transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--hero-main) 52%, var(--bg-panel)) 0%,
+    color-mix(in srgb, var(--hero-main) 20%, var(--bg-panel)) 48%,
+    transparent 100%
+  );
   pointer-events: none;
 }
 .reciter-bar {
@@ -316,8 +326,14 @@
 .reciter-skeleton span {
   height: 56px;
   border-radius: var(--radius-md);
-  background: var(--bg-highlight);
-  opacity: 0.6;
+  background-color: rgba(255, 255, 255, 0.04);
+  background-image: linear-gradient(90deg, rgba(255, 255, 255, 0.03) 20%, rgba(255, 255, 255, 0.09) 50%, rgba(255, 255, 255, 0.03) 80%);
+  background-repeat: no-repeat;
+  background-size: 200% 100%;
+  animation: shimmer 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .reciter-skeleton span { animation: none; }
 }
 
 .reciter-missing {

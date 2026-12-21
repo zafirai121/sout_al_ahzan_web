@@ -176,7 +176,7 @@ export function Shelf({ title, subtitle, href, action, wide = false, tiles = fal
           </button>
         </div>
       </header>
-      <div className={`home-row${wide ? ' home-row--wide' : ''}${tiles ? ' home-row--tiles' : ''}${outlined ? ' home-row--outlined' : ''}`} ref={row} onScroll={measure}>{children}</div>
+      <div className={`home-row${wide ? ' home-row--wide' : ''}${tiles ? ' home-row--tiles' : ''}${outlined ? ' home-row--outlined' : ''}${edges.back ? ' has-back' : ''}${edges.forward ? ' has-forward' : ''}`} ref={row} onScroll={measure}>{children}</div>
     </section>
   );
 }

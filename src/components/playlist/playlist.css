@@ -39,13 +39,13 @@
 .pls-kind { font-size: var(--text-md); font-weight: 600; }
 .pls-name {
   margin: 4px 0 14px;
-  font-size: clamp(44px, 8.5cqi, 96px);
+  font-size: clamp(28px, 5cqi, 56px);
   font-weight: 900;
-  line-height: 1.15;
+  line-height: 1.2;
   text-wrap: balance;
   overflow-wrap: anywhere;
 }
-.pls-name.is-long { font-size: clamp(36px, 6cqi, 72px); }
+.pls-name.is-long { font-size: clamp(24px, 4.2cqi, 46px); }
 /* Renaming: the name itself becomes the field */
 .pls-name-input {
   width: 100%;
@@ -94,9 +94,14 @@
   position: absolute;
   top: 0;
   inset-inline: -24px;
-  height: 260px;
+  height: 280px;
   z-index: -1;
-  background: linear-gradient(color-mix(in srgb, var(--hero-main) 62%, #121212), transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--hero-main) 52%, var(--bg-panel)) 0%,
+    color-mix(in srgb, var(--hero-main) 20%, var(--bg-panel)) 48%,
+    transparent 100%
+  );
   pointer-events: none;
 }
 .pls-bar {
@@ -160,11 +165,17 @@
 .pls-danger:hover { filter: brightness(1.1); }
 
 .pls-empty {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 16px;
-  padding: 40px 0;
+  padding: 44px 24px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.025);
   text-align: center;
   font-size: var(--text-lg);
   color: var(--text-base);
@@ -208,7 +219,22 @@
 }
 .pls-card:hover .pls-card-name { text-decoration: underline; }
 .pls-card-sub { font-size: var(--text-sm); color: var(--text-base); }
-.pls-hint { margin-top: 24px; font-size: var(--text-md); color: var(--text-base); }
+.pls-hint-card {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  margin-top: 24px;
+  padding: 24px 22px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.025);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+.pls-hint { font-size: var(--text-md); color: var(--text-base); max-width: 56ch; line-height: 1.75; }
 
 .pls-page button:focus-visible,
 .pls-page a:focus-visible,

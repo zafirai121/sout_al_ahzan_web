@@ -227,6 +227,8 @@ function PlaylistView({ id, fresh }: { id: string; fresh: boolean }) {
           />
         ) : (
           <div className="pls-empty">
+            <span className="empty-ornament-band" aria-hidden="true" />
+            <span className="empty-ornament" aria-hidden="true" />
             <p>{likes ? 'لم تُعجب بمقطع بعد. اضغط ⋮ بجانب أي مقطع واختر «حفظ في المفضلة».' : 'القائمة فارغة. اضغط ⋮ بجانب أي مقطع واختر «أضف إلى قائمة تشغيل».'}</p>
             <Link href="/explore" prefetch={false} className="btn-outline">تصفّح المقاطع</Link>
           </div>
@@ -265,7 +267,11 @@ function PlaylistIndex() {
         ))}
       </div>
       {playlists.length === 0 ? (
-        <p className="pls-hint">اجمع في قائمة ما تحب أن تسمعه معاً: أنشئ قائمة، ثم أضف إليها من زر ⋮ بجانب أي مقطع.</p>
+        <div className="pls-hint-card">
+          <span className="empty-ornament-band" aria-hidden="true" />
+          <span className="empty-ornament empty-ornament--sm" aria-hidden="true" />
+          <p className="pls-hint">اجمع في قائمة ما تحب أن تسمعه معاً: أنشئ قائمة، ثم أضف إليها من زر ⋮ بجانب أي مقطع.</p>
+        </div>
       ) : null}
     </div>
   );

@@ -24,12 +24,19 @@
   align-items: center;
   padding: 36px 40px;
   border-radius: var(--radius-lg);
+  border: 1px solid var(--border-subtle);
   overflow: hidden;
   background:
-    radial-gradient(90% 130% at 0% 100%, color-mix(in srgb, var(--hero-accent) 75%, transparent), transparent 70%),
-    linear-gradient(210deg, var(--hero-main) 0%, color-mix(in srgb, var(--hero-main) 45%, #141414) 55%, #141414 100%);
+    radial-gradient(90% 130% at 0% 100%, color-mix(in srgb, var(--hero-accent) 65%, transparent), transparent 72%),
+    linear-gradient(210deg, var(--hero-main) 0%, color-mix(in srgb, var(--hero-main) 40%, var(--bg-panel)) 54%, var(--bg-panel) 100%);
 }
-.track-hero--loading { background: var(--bg-highlight); }
+.track-hero--loading {
+  background-color: rgba(255, 255, 255, 0.04);
+  background-image: linear-gradient(90deg, rgba(255, 255, 255, 0.03) 20%, rgba(255, 255, 255, 0.09) 50%, rgba(255, 255, 255, 0.03) 80%);
+  background-repeat: no-repeat;
+  background-size: 200% 100%;
+  animation: shimmer 1.6s ease-in-out infinite;
+}
 
 /* Cover and words, then the buttons on a row of their own */
 .track-hero-main {
@@ -143,7 +150,8 @@
 .track-spin { animation: track-spin 1s linear infinite; }
 @keyframes track-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
-  .track-spin { animation: none; }
+  .track-spin,
+  .track-hero--loading { animation: none; }
 }
 
 .track-hero-side-title {

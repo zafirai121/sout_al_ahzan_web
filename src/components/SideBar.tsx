@@ -416,6 +416,20 @@ export default function SideBar() {
   const [storedMode, keepMode] = useStoredText(MODE_KEY);
   const sizeMode: SizeMode =
     storedMode === 'collapsed' || storedMode === 'expanded' ? storedMode : 'normal';
+  const [isMediumViewport, setIsMediumViewport] = useState(false);
+  const [mediumExpanded, setMediumExpanded] = useState(false);
+
+  useEffect(() => {
+    const mql = window.matchMedia('(max-width: 1200px) and (min-width: 901px)');
+    const sync = (matches: boolean) => {
+      setIsMediumViewport(matches);
+      if (matches) setMediumExpanded(false);
+    };
+    sync(mql.matches);
+    const onChange = (ev: MediaQueryListEvent) => sync(ev.matches);
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
 
   const [storedPins, keepPins] = useStoredText(PINS_KEY);
   const pins = useMemo(() => parsePins(storedPins), [storedPins]);
@@ -730,8 +744,15 @@ export default function SideBar() {
     };
   };
 
-  const isCollapsed = sizeMode === 'collapsed';
-  const isExpanded = sizeMode === 'expanded';
+  const isCollapsed = isMediumViewport ? !mediumExpanded : sizeMode === 'collapsed';
+  const isExpanded = !isMediumViewport && sizeMode === 'expanded';
+  const toggleCollapse = () => {
+    if (isMediumViewport) {
+      setMediumExpanded(prev => !prev);
+    } else {
+      keepMode(isCollapsed ? 'normal' : 'collapsed');
+    }
+  };
   const isGrid = !isCollapsed && (view === 'grid' || view === 'compact-grid');
   const isCompactList = !isCollapsed && view === 'compact-list';
   const activeViewIcon = VIEW_OPTIONS.find(v => v.id === view)?.icon ?? <List size={15} />;
@@ -797,7 +818,10 @@ export default function SideBar() {
             aria-expanded={isOpen}
             title={f.name}
             onClick={() => {
-              if (isCollapsed) keepMode('normal');
+              if (isCollapsed) {
+                if (isMediumViewport) setMediumExpanded(true);
+                else keepMode('normal');
+              }
               setOpen(o => (isOpen ? o.filter(id => id !== f.id) : [...o, f.id]));
             }}
           >
@@ -857,7 +881,7 @@ export default function SideBar() {
             className="lib-icon"
             aria-label={isCollapsed ? 'توسيع المكتبة' : 'طي المكتبة'}
             title={isCollapsed ? 'توسيع المكتبة' : 'طي المكتبة'}
-            onClick={() => keepMode(isCollapsed ? 'normal' : 'collapsed')}
+            onClick={toggleCollapse}
           >
             {isCollapsed ? <PanelRightOpen size={20} /> : <Library size={22} />}
           </button>
@@ -882,7 +906,7 @@ export default function SideBar() {
             {!isCollapsed ? <span>إنشاء</span> : null}
           </button>
 
-          {!isCollapsed ? (
+          {!isCollapsed && !isMediumViewport ? (
             <button
               type="button"
               className="lib-icon"
@@ -1005,6 +1029,7 @@ export default function SideBar() {
 
         {noSearchMatches ? (
           <div className="lib-empty">
+            <span className="empty-ornament empty-ornament--sm" aria-hidden="true" />
             <p>لم نجد «{searchQuery.trim()}» في مكتبتك.</p>
           </div>
         ) : (
@@ -1083,7 +1108,10 @@ export default function SideBar() {
                     })}
                   </ul>
                 ) : !isCollapsed ? (
-                  <p className="lib-empty">استمع إلى المقاطع، فيظهر هنا رواديدها.</p>
+                  <div className="lib-empty">
+                    <span className="empty-ornament empty-ornament--sm" aria-hidden="true" />
+                    <p>استمع إلى المقاطع، فيظهر هنا رواديدها.</p>
+                  </div>
                 ) : null}
               </section>
             ) : null}
