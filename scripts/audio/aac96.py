@@ -13,7 +13,7 @@ library file and the audio as anyone can, and writes only in --out:
 
     plan.json       the tracks chosen (kept: a rerun goes on with the same ones)
     state.jsonl     one line per finished track (the record a rerun reads)
-    aac/<id>.m4a    the new files (AAC-LC, no embedded picture, moov first)
+    aac/<id>.m4a    the new files (AAC-LC, no embedded picture or chapters, moov first)
     report/         summary.json, results.csv and compare.html (to listen to
                     the original beside the new one)
 
@@ -261,15 +261,16 @@ def moov_first(path: str) -> bool:
 def encode(src: str, dest: str, channels: int) -> list[str]:
     """
     src as AAC-LC in an MP4 (.m4a): the first audio stream only (-vn: the
-    embedded cover goes), the tags kept, moov first; the decoder's complaints
-    about damaged frames, returned.
+    embedded cover goes; -map_chapters -1: chapter marks too, which an MP4
+    would carry as a second, text track), the tags kept, moov first; the
+    decoder's complaints about damaged frames, returned.
     """
     kbps = MONO_KBPS if channels == 1 else STEREO_KBPS
     part = dest + ".part"
     cmd = [
         "ffmpeg", "-hide_banner", "-nostdin", "-y", "-loglevel", "warning",
         "-i", src,
-        "-map", "0:a:0", "-vn", "-sn", "-dn",
+        "-map", "0:a:0", "-vn", "-sn", "-dn", "-map_chapters", "-1",
         "-c:a", "aac", "-b:a", f"{kbps}k",
         "-map_metadata", "0",
         "-movflags", "+faststart",

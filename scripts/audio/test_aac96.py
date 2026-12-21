@@ -109,6 +109,12 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
             shutil.copyfileobj(f, self.wfile)
 
 
+def chapters_of(path):
+    out = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", "-show_chapters", path],
+                         capture_output=True, text=True, check=True)
+    return json.loads(out.stdout or "{}").get("chapters", [])
+
+
 def ffmpeg(*args):
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args], check=True)
 
@@ -122,9 +128,14 @@ class EndToEnd(unittest.TestCase):
         os.makedirs(www)
         cover = os.path.join(cls.tmp, "cover.png")
         ffmpeg("-f", "lavfi", "-i", "color=c=gold:s=600x600", "-frames:v", "1", cover)
-        # 1: stereo 192 kbps with its cover inside; 2: mono 192 kbps; 3: already 128 kbps
-        ffmpeg("-f", "lavfi", "-i", "sine=f=440:d=12", "-i", cover, "-ac", "2", "-map", "0:a", "-map", "1:v",
-               "-c:a", "libmp3lame", "-b:a", "192k", "-c:v", "png", "-disposition:v", "attached_pic",
+        # Chapter marks, as some of the library's MP3s carry (an MP4 would get a second, text track)
+        chapters = os.path.join(cls.tmp, "chapters.txt")
+        with open(chapters, "w", encoding="utf-8") as f:
+            f.write(";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=6000\ntitle=1\n"
+                    "[CHAPTER]\nTIMEBASE=1/1000\nSTART=6000\nEND=12000\ntitle=2\n")
+        # 1: stereo 192 kbps with its cover and chapters inside; 2: mono 192 kbps; 3: already 128 kbps
+        ffmpeg("-f", "lavfi", "-i", "sine=f=440:d=12", "-i", cover, "-i", chapters, "-ac", "2", "-map", "0:a", "-map", "1:v",
+               "-map_chapters", "2", "-c:a", "libmp3lame", "-b:a", "192k", "-c:v", "png", "-disposition:v", "attached_pic",
                "-id3v2_version", "3", "-metadata", "title=مقطع", os.path.join(www, "قصيدة 1.mp3"))
         ffmpeg("-f", "lavfi", "-i", "sine=f=330:d=8", "-ac", "1", "-c:a", "libmp3lame", "-b:a", "192k", os.path.join(www, "two.mp3"))
         ffmpeg("-f", "lavfi", "-i", "sine=f=220:d=6", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "128k", os.path.join(www, "three.mp3"))
@@ -166,10 +177,12 @@ class EndToEnd(unittest.TestCase):
         self.assertIn(f"bytes={len(whole) // 2}-", [h for _, h in RangeHandler.requests])
         self.assertEqual(r["1"]["src_bytes"], len(whole))
         self.assertEqual(r["1"]["src_pictures"], 1)
+        self.assertEqual(len(chapters_of(os.path.join(self.www, "قصيدة 1.mp3"))), 2)
 
         one = os.path.join(out, "aac", "1.m4a")
         info = aac96.probe(one)
         self.assertEqual((info["codec"], info["video"], info["channels"]), ("aac", 0, 2))
+        self.assertEqual((info["streams"], chapters_of(one)), (1, []))  # the chapters go with the cover
         self.assertTrue(aac96.moov_first(one))
         self.assertLess(abs(info["duration"] - 12), 0.5)
         self.assertLess(r["1"]["out_bytes"], r["1"]["src_bytes"] * 0.6)
