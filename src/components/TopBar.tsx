@@ -99,7 +99,7 @@ export default function TopBar() {
                   {user.email ? user.email.charAt(0).toUpperCase() : 'U'}
                 </div>
               }
-              menuStyle={{ left: 0, right: 'auto' }}
+              menuStyle={{ insetInlineEnd: 0, insetInlineStart: 'auto' }}
               items={[
                 { label: 'حسابك', onClick: () => router.push('/account') },
                 { label: 'المكتبة الصوتية', onClick: () => router.push('/profile') },

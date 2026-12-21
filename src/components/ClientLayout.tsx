@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useEffect } from "react";
 import { PlayerProvider } from "@/context/PlayerContext";
 import { PlaylistProvider } from "@/context/PlaylistContext";
 import PlayerBar from "@/components/PlayerBar";
@@ -17,11 +17,40 @@ import { restoreSizes, startResizing } from '@/utils/resizer';
 import { usePlayer } from '@/context/PlayerContext';
 
 function ContextBarWrapper() {
-  const { contextView, currentTrack } = usePlayer();
+  const { contextView, currentTrack, toggleNowPlaying, toggleQueue } = usePlayer();
+  const initializedRef = React.useRef(false);
+
+  // At <= 1200px (e.g. phone desktop mode at ~980px or medium windows), keep
+  // the left context panel hidden by default while allowing the user to open it
+  // on demand as an overlay drawer from the player bar.
+  useEffect(() => {
+    const mql = window.matchMedia('(max-width: 1200px)');
+    if (!initializedRef.current) {
+      initializedRef.current = true;
+      if (mql.matches && contextView === 'now-playing') {
+        toggleNowPlaying();
+      }
+    }
+    const onChange = (ev: MediaQueryListEvent) => {
+      if (ev.matches && contextView === 'now-playing') {
+        toggleNowPlaying();
+      }
+    };
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, [contextView, toggleNowPlaying]);
+
   // Nothing playing: give the space back to the main content
   if (!contextView || !currentTrack) return null;
+
+  const closeOverlay = () => {
+    if (contextView === 'queue') toggleQueue();
+    toggleNowPlaying();
+  };
+
   return (
     <>
+      <div className="context-overlay-backdrop" onClick={closeOverlay} aria-hidden="true" />
       <div className="resizer" onMouseDown={(e) => startResizing(e, 'left')} title="تغيير حجم القائمة" />
       <ContextBar />
     </>

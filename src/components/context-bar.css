@@ -5,6 +5,8 @@
   overflow-y: auto;
   padding: 16px;
   gap: 16px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
 }
 
 .panel-head {
@@ -95,7 +97,17 @@
 .panel-loading { height: 220px; opacity: 0.6; }
 
 /* ---------- The words: in the cover's colour, the first lines fading out ---------- */
-.panel-lyrics { display: block; transition: filter 0.15s ease; }
+.panel-lyrics {
+  display: block;
+  width: 100%;
+  text-align: start;
+  transition: filter 0.15s ease;
+}
+.panel-lyrics-heading {
+  font-size: var(--text-md);
+  font-weight: 700;
+  color: var(--text-bright);
+}
 .panel-lyrics:hover { filter: brightness(1.08); }
 .panel-lyrics .panel-card-head svg { color: rgba(255, 255, 255, 0.75); }
 .panel-lyrics-text {
@@ -327,4 +339,7 @@
 .now-panel button:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
+}
+@media (hover: none), (pointer: coarse) {
+  .panel-track-icon { opacity: 0.9; }
 }

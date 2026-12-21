@@ -49,12 +49,19 @@ export default function ContextBar() {
   const liked = isLiked(currentTrack.id);
   const trackHref = `/track?id=${currentTrack.id}`;
 
+  const closeQueue = () => {
+    toggleQueue();
+    if (window.matchMedia('(max-width: 1200px)').matches) {
+      toggleNowPlaying();
+    }
+  };
+
   if (contextView === 'queue') {
     return (
       <aside className="context-sidebar now-panel" aria-labelledby="panel-title">
         <header className="panel-head">
           <h2 id="panel-title">قائمة الانتظار</h2>
-          <button type="button" className="panel-close" onClick={toggleQueue} aria-label="إغلاق قائمة الانتظار" title="إغلاق">
+          <button type="button" className="panel-close" onClick={closeQueue} aria-label="إغلاق قائمة الانتظار" title="إغلاق">
             <X size={20} />
           </button>
         </header>

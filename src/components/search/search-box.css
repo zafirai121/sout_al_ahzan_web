@@ -224,6 +224,14 @@
   font-weight: 700;
 }
 .sb-chip:hover { filter: brightness(1.15); }
+@media (hover: none), (pointer: coarse) {
+  .sb-quick-like,
+  .sb-remove {
+    opacity: 1;
+    min-width: 36px;
+    min-height: 36px;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .sb-panel { animation: none; }
 }

@@ -130,17 +130,24 @@ export function useExtras(track: Track | null): Extras | null {
   return known.get(track.id) ?? (extras?.id === track.id ? extras.extras : null);
 }
 
-/** The words: their first lines, in the colour of the cover; all of them on the track's page */
+/** The words: their first lines, in the colour of the cover; clicking opens the synced lyrics overlay */
 export function PanelLyrics({ track, lyrics }: { track: Track; lyrics: string }) {
+  const { toggleLyrics } = usePlayer();
   const palette = usePalette(track.imageUrl);
   return (
-    <Link href={`/track?id=${track.id}`} prefetch={false} className="panel-card panel-lyrics" style={palette ? { background: palette.main } : undefined}>
+    <button
+      type="button"
+      className="panel-card panel-lyrics"
+      onClick={toggleLyrics}
+      aria-label="عرض الكلمات كاملة"
+      style={palette ? { background: palette.main } : undefined}
+    >
       <span className="panel-card-head">
-        <h3>الكلمات</h3>
-        <Maximize2 size={16} aria-label="عرض الكلمات كاملة" />
+        <span className="panel-lyrics-heading">الكلمات</span>
+        <Maximize2 size={16} aria-hidden="true" />
       </span>
       <span className="panel-lyrics-text">{lyrics}</span>
-    </Link>
+    </button>
   );
 }
 

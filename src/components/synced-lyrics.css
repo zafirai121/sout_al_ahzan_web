@@ -203,9 +203,11 @@
   overflow-x: hidden;
   padding: 8px 32px 32px;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
 }
 /* Room above the first line and below the last, so either can stand in the middle */
-.lyrics-scroller.has-lines { padding-top: 18vh; padding-bottom: 45vh; }
+.lyrics-scroller.has-lines { padding-top: 18vh; padding-top: 18dvh; padding-bottom: 45vh; padding-bottom: 45dvh; }
 
 .lyrics-lines {
   list-style: none;
@@ -226,7 +228,7 @@
   font-weight: 800;
   line-height: 1.55;
   cursor: pointer;
-  transform-origin: right center;
+  transform-origin: 100% 50%;
   transition: transform 0.35s ease;
 }
 /* Every line carries the gold gradient behind its letters; an opaque colour
@@ -236,10 +238,12 @@
   background: var(--gold-gradient);
   -webkit-background-clip: text;
   background-clip: text;
-  color: #8b8b8b;
+  color: rgba(255, 255, 255, 0.62);
+  -webkit-user-select: text;
+  user-select: text;
   transition: color 0.35s ease;
 }
-.lyrics-line.is-past .lyrics-words { color: #c9c9c9; }
+.lyrics-line.is-past .lyrics-words { color: rgba(255, 255, 255, 0.84); }
 .lyrics-line:hover .lyrics-words { color: #ffffff; }
 .lyrics-line.is-active { transform: scale(1.05); }
 .lyrics-line.is-active .lyrics-words { color: transparent; }
@@ -306,6 +310,8 @@
   font-size: var(--text-lg);
   line-height: 2;
   color: var(--text-bright);
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .lyrics-skeleton {

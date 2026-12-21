@@ -219,8 +219,9 @@ export function CategoryTiles() {
         const Icon = CATEGORY_ICONS[c.id] ?? Shapes;
         return (
           <Link key={c.id} href={`/category/${c.id}`} prefetch={false} className="home-category" style={{ '--tile': c.color } as React.CSSProperties}>
-            <span className="home-category-icon" aria-hidden="true"><Icon size={26} /></span>
+            <span className="home-category-icon" aria-hidden="true"><Icon size={22} strokeWidth={2} /></span>
             <span className="home-category-name">{c.title}</span>
+            <span className="home-category-watermark" aria-hidden="true"><Icon size={64} strokeWidth={1.3} /></span>
           </Link>
         );
       })}

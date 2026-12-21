@@ -6,10 +6,10 @@
   position: relative;
   height: 80px;
   display: grid;
-  grid-template-columns: minmax(200px, 1fr) minmax(0, 1.6fr) minmax(200px, 1fr);
+  grid-template-columns: minmax(180px, 1fr) minmax(0, 1.55fr) minmax(210px, 1fr);
   align-items: center;
-  gap: 16px;
-  padding: 0 8px;
+  gap: 14px;
+  padding: 0 10px;
   color: var(--text-base);
   user-select: none;
   border-radius: var(--radius-md);
@@ -81,8 +81,9 @@
 
 .player-btn {
   position: relative;
-  width: 32px;
-  height: 32px;
+  flex: none;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
@@ -171,9 +172,26 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 140px;
+  width: 136px;
+  flex-shrink: 0;
 }
 .player-level { flex: 1; }
+
+@media (max-width: 1100px) and (min-width: 901px) {
+  .player {
+    grid-template-columns: minmax(170px, 0.9fr) minmax(0, 1.4fr) minmax(256px, 1fr);
+    gap: 10px;
+  }
+  .player-controls {
+    gap: 12px;
+  }
+  .player-extras {
+    gap: 4px;
+  }
+  .player-volume {
+    width: 100px;
+  }
+}
 
 /* ---------- Sliders ---------- */
 .player-range {
@@ -222,6 +240,34 @@
 .player-range:hover::-moz-range-thumb,
 .player-range:active::-moz-range-thumb,
 .player-range:focus-visible::-moz-range-thumb { opacity: 1; }
+
+/* Touch devices (including phone desktop-mode ~980px): keep seek thumb visible & easy to grab */
+@media (hover: none), (pointer: coarse) {
+  .player-btn {
+    min-width: 36px;
+    min-height: 36px;
+  }
+  .player-range {
+    height: 28px;
+    touch-action: none;
+  }
+  .player-range::-webkit-slider-runnable-track,
+  .player-range::-moz-range-track,
+  .player-range::-moz-range-progress {
+    height: 5px;
+  }
+  .player-range::-webkit-slider-thumb {
+    opacity: 1;
+    width: 14px;
+    height: 14px;
+    margin-top: -4.5px;
+  }
+  .player-range::-moz-range-thumb {
+    opacity: 1;
+    width: 14px;
+    height: 14px;
+  }
+}
 
 /* ---------- Focus and motion ---------- */
 .player a:focus-visible,
