@@ -62,18 +62,14 @@ export default function TopBar() {
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
-              width: '38px',
-              height: '38px',
-              borderRadius: '10px',
-              border: '1.5px solid transparent',
-              background: 'linear-gradient(#121212, #121212) padding-box, var(--gold-gradient) border-box',
-              boxShadow: '0 2px 10px rgba(0, 0, 0, 0.35)',
+              width: '40px',
+              height: '40px',
               cursor: 'pointer',
               flexShrink: 0,
             }}
             title="صوت الأحزان"
           >
-            <svg width="21" height="25" viewBox="0 0 215.4 252.99" aria-hidden="true">
+            <svg width="28" height="33" viewBox="0 0 215.4 252.99" aria-hidden="true">
               {/* Official web app sculpted mark with the five-stop --gold-gradient */}
               <defs>
                 <linearGradient id="top-bar-logo-gold" x1="-.09" y1=".16" x2="1.09" y2=".84">
