@@ -1,9 +1,8 @@
-// /track?id=123 — inject the track's own title/description/image, and its own
-// words into the page (what it is, its release, the reciter's tracks around it
-// and their best known; cloudflare/seo-pages.js), so search engines see a page
-// unlike its siblings and reach every track through its neighbours.
-import { SITE_URL, SITE_NAME, query, isValidId, withSeo, categoryName } from '../cloudflare/seo.js';
-import { arabicDate, isoDuration, trackAbout, trackContent } from '../cloudflare/seo-pages.js';
+// /track?id=123 — inject the track's own distinct title/description/image,
+// MusicRecording + BreadcrumbList JSON-LD, and semantic SSR HTML into the page
+// so search engines see a rich, unique page for every track and reach neighbours.
+import { SITE_URL, SITE_NAME, query, isValidId, withSeo, categoryName, categorySlug } from '../cloudflare/seo.js';
+import { arabicDate, isoDuration, trackAbout, trackContent, trackTitle } from '../cloudflare/seo-pages.js';
 import { shownTitle } from '../cloudflare/titles.js';
 
 const COLUMNS = 'id,title,reciter_name,reciter_id,image_url,category,duration,created_at,lyrics,album,occasion,year,location';
@@ -21,7 +20,20 @@ export async function onRequestGet({ request, next }) {
     next(),
     isValidId(id) ? query(`audio_library?id=eq.${id}&select=${COLUMNS}`, TEN_MINUTES).catch(() => null) : null,
   ]);
-  if (!isValidId(id) || !response.headers.get('content-type')?.includes('text/html') || rows === null) {
+  if (!response.headers.get('content-type')?.includes('text/html')) {
+    return response;
+  }
+  if (!isValidId(id)) {
+    return withSeo(response, {
+      title: `المقطع غير موجود | ${SITE_NAME}`,
+      description: `رابط المقطع غير صالح في مكتبة ${SITE_NAME}.`,
+      url: `${SITE_URL}/track`,
+      type: 'website',
+      robots: 'noindex, follow',
+      status: 404,
+    });
+  }
+  if (rows === null) {
     return response;
   }
   const [track] = rows;
@@ -31,6 +43,7 @@ export async function onRequestGet({ request, next }) {
       description: `هذا المقطع غير موجود في مكتبة ${SITE_NAME}، ربما حُذف.`,
       url: `${SITE_URL}/track?id=${id}`,
       type: 'website',
+      robots: 'noindex, follow',
       status: 404,
     });
   }
@@ -41,9 +54,14 @@ export async function onRequestGet({ request, next }) {
   const name = titleOf(track);
   const album = (track.album || '').trim();
   const category = categoryName(track.category);
+  const catSlug = categorySlug(track.category);
+  const year = (track.year || '').trim();
+  const occasion = (track.occasion || '').trim();
+  const location = (track.location || '').trim();
   const lyrics = typeof track.lyrics === 'string' ? track.lyrics.trim() : '';
   // "4:05" as stored ("0:00" and anything else: unknown)
   const duration = isoDuration(track.duration) ? track.duration : '';
+  // Canonical strictly matches sitemap.xml format (no trailing slash, no extra params)
   const url = `${SITE_URL}/track?id=${track.id}`;
 
   // The reciter's page and the tracks around this one, asked for at once
@@ -62,24 +80,23 @@ export async function onRequestGet({ request, next }) {
     ])
     : [[], [], [], [], []];
   const pageId = reciterRows[0]?.id ?? null;
-  const named = (list) => list.map((t) => ({ id: t.id, name: titleOf(t) }));
+  const named = (items) => items.map((t) => ({ id: t.id, name: titleOf(t) }));
   const shown = new Set([...before, ...after].map((t) => t.id));
 
   const about = trackAbout({
-    name, artist, category, album,
-    occasion: (track.occasion || '').trim(),
-    year: (track.year || '').trim(),
-    location: (track.location || '').trim(),
+    name, artist, category, album, occasion, year, location, duration,
     date: arabicDate(track.created_at),
   });
   const listen = `استمع إليه بجودة عالية على منصة ${SITE_NAME}.`;
   // People search by a line of the poem, so lead with its opening words when there are any
   const opening = lyrics.replace(/\s+/g, ' ').slice(0, 110);
   const description = opening ? `${opening}${lyrics.length > 110 ? '…' : ''} — ${about} ${listen}` : `${about} ${listen}`;
-  const title = artist ? `${name} - ${artist} | ${SITE_NAME}` : `${name} | ${SITE_NAME}`;
+  const title = trackTitle({ name, artist, album, year, category, duration });
 
   const content = trackContent({
-    name, artist, reciterId: pageId, category, album, duration, about: `${about} ${listen}`,
+    name, artist, reciterId: pageId, category, categorySlug: catSlug, album, duration,
+    about: `${about} ${listen}`,
+    lyrics,
     release: named(release),
     before: named([...before].reverse()),
     after: named(after),
@@ -87,12 +104,26 @@ export async function onRequestGet({ request, next }) {
   });
 
   const reciterUrl = pageId ? `${SITE_URL}/reciter?id=${pageId}` : null;
+  const categoryUrl = catSlug && category ? `${SITE_URL}/category/${catSlug}` : null;
+  const breadcrumbItems = [
+    { '@type': 'ListItem', position: 1, name: SITE_NAME, item: SITE_URL },
+  ];
+  if (categoryUrl) {
+    breadcrumbItems.push({ '@type': 'ListItem', position: breadcrumbItems.length + 1, name: category, item: categoryUrl });
+  }
+  if (reciterUrl) {
+    breadcrumbItems.push({ '@type': 'ListItem', position: breadcrumbItems.length + 1, name: artist, item: reciterUrl });
+  }
+  breadcrumbItems.push({ '@type': 'ListItem', position: breadcrumbItems.length + 1, name, item: url });
+
   const jsonLd = [
     {
       '@context': 'https://schema.org',
       '@type': 'MusicRecording',
       name,
       url,
+      mainEntityOfPage: { '@type': 'WebPage', '@id': url },
+      description: `${about} ${listen}`,
       inLanguage: 'ar',
       ...(artist && { byArtist: { '@type': 'Person', name: artist, ...(reciterUrl && { url: reciterUrl }) } }),
       ...(album && { inAlbum: { '@type': 'MusicAlbum', name: album } }),
@@ -107,11 +138,7 @@ export async function onRequestGet({ request, next }) {
     {
       '@context': 'https://schema.org',
       '@type': 'BreadcrumbList',
-      itemListElement: [
-        { '@type': 'ListItem', position: 1, name: SITE_NAME, item: SITE_URL },
-        ...(reciterUrl ? [{ '@type': 'ListItem', position: 2, name: artist, item: reciterUrl }] : []),
-        { '@type': 'ListItem', position: reciterUrl ? 3 : 2, name, item: url },
-      ],
+      itemListElement: breadcrumbItems,
     },
   ];
 

@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { arabicDate, isoDuration, reciterContent, trackAbout, trackContent } from '../../cloudflare/seo-pages.js';
+import { existsSync, readFileSync } from 'node:fs';
+import { categorySlug } from '../../cloudflare/seo.js';
+import { arabicDate, isoDuration, reciterContent, trackAbout, trackContent, trackTitle } from '../../cloudflare/seo-pages.js';
+import { onRequestGet as radioGet } from '../../functions/radio.js';
+import { onRequestGet as reciterGet } from '../../functions/reciter.js';
+import { onRequestGet as sitemapGet } from '../../functions/sitemap.xml.js';
+import { onRequestGet as trackGet } from '../../functions/track.js';
 
 test('durationAsSchemaWantsIt', () => {
   assert.equal(isoDuration('4:05'), 'PT4M5S');
@@ -60,4 +66,314 @@ test('reciterPageListsEveryTrackByRelease', () => {
   assert.match(html, /إصدار «هداك الله»[\s\S]*track\?id=4/);
   assert.match(html, /مقاطع أخرى[\s\S]*track\?id=2/);
   assert.equal((html.match(/href="\/track\?id=/g) || []).length, 4);
+});
+
+test('trackTitleDistinguishesSameNameAndReciterTracks', () => {
+  const t21009 = trackTitle({
+    name: 'دموع مصابك', artist: 'محمد باقر الخاقاني',
+    album: 'دموع مصابك', year: '2026', category: 'قصائد حسينية', duration: '7:31',
+  });
+  const t27535 = trackTitle({
+    name: 'دموع مصابك', artist: 'محمد باقر الخاقاني',
+    album: '', year: '', category: 'قصائد حسينية', duration: '7:32',
+  });
+  assert.notEqual(t21009, t27535);
+  assert.match(t21009, /إصدار 2026/);
+  assert.match(t27535, /قصائد حسينية/);
+  assert.match(t27535, /7:32/);
+  const diffAlbum = trackTitle({
+    name: 'يوم الحرب', artist: 'محمد حجيرات',
+    album: 'عرس الشهادة', year: '1446', category: 'قصائد حسينية', duration: '4:05',
+  });
+  assert.equal(diffAlbum, 'يوم الحرب (إصدار عرس الشهادة 1446) - محمد حجيرات | صوت الأحزان');
+});
+
+test('categorySlugMapsEnglishAndArabicValues', () => {
+  assert.equal(categorySlug('hussainiya_poems'), 'hussainiya_poems');
+  assert.equal(categorySlug('قصائد حسينية'), 'hussainiya_poems');
+  assert.equal(categorySlug('أدعية ومناجاة'), 'dua');
+  assert.equal(categorySlug('مواليد'), 'muwalid');
+  assert.equal(categorySlug('unknown'), '');
+});
+
+test('trackContentLinksCategoryAndIncludesLyricsAndDuration', () => {
+  const about = trackAbout({ name: 'دموع مصابك', artist: 'محمد باقر الخاقاني', category: 'قصائد حسينية', duration: '7:32' });
+  assert.match(about, /بمدة 7:32/);
+  const html = trackContent({
+    ...page,
+    categorySlug: 'hussainiya_poems',
+    lyrics: 'يا دمع عيني\nعلى المصاب',
+  });
+  assert.match(html, /href="\/category\/hussainiya_poems"/);
+  assert.match(html, /كلمات القصيدة[\s\S]*يا دمع عيني/);
+});
+
+// Lightweight HTMLRewriter mock to verify functions/radio.js head tags in Node tests
+class MockHTMLRewriter {
+  constructor() { this.handlers = []; }
+  on(selector, handler) { this.handlers.push([selector, handler]); return this; }
+  transform(response) {
+    const self = this;
+    return {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+      async text() {
+        let html = await response.text();
+        for (const [sel, h] of self.handlers) {
+          if (sel === 'link[rel="canonical"]' && h.element) {
+            html = html.replace(/<link\b[^>]*rel="canonical"[^>]*\/?>/gi, '');
+          } else if (sel === 'meta[name="robots"]' && h.element) {
+            html = html.replace(/<meta\b[^>]*name="robots"[^>]*\/?>/gi, '');
+          } else if (sel === 'head' && h.element) {
+            let appended = '';
+            h.element({ append(chunk) { appended += chunk; } });
+            html = html.replace('</head>', `${appended}</head>`);
+          }
+        }
+        return html;
+      },
+      get body() { return null; },
+    };
+  }
+}
+
+test('radioFunctionCanonicalizesAndNoindexesIdsQueries', async () => {
+  const prev = globalThis.HTMLRewriter;
+  globalThis.HTMLRewriter = MockHTMLRewriter;
+  try {
+    const baseHtml = '<html><head><title>الراديو</title><link rel="canonical" href="https://web.soutalahzan.com/radio"/></head><body></body></html>';
+    const next = async () => new Response(baseHtml, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+
+    const cleanRes = await radioGet({ request: new Request('https://web.soutalahzan.com/radio'), next });
+    const cleanHtml = await cleanRes.text();
+    assert.equal(cleanRes.headers.get('x-robots-tag'), null);
+    assert.equal((cleanHtml.match(/rel="canonical"/g) || []).length, 1);
+    assert.match(cleanHtml, /<link rel="canonical" href="https:\/\/web\.soutalahzan\.com\/radio">/);
+    assert.doesNotMatch(cleanHtml, /noindex/);
+
+    const idsRes = await radioGet({ request: new Request('https://web.soutalahzan.com/radio?ids=2,14'), next });
+    assert.equal(idsRes.headers.get('x-robots-tag'), 'noindex, follow');
+    // Mock response body is null only in our mock; re-verify head injection via a real Response body test
+    const headBuf = [];
+    globalThis.HTMLRewriter = class extends MockHTMLRewriter {
+      transform(response) {
+        const t = super.transform(response);
+        const origText = t.text.bind(t);
+        // Preserve transformed HTML in Response body for new Response(transformed.body, ...)
+        let out = baseHtml;
+        for (const [sel, h] of this.handlers) {
+          if (sel === 'link[rel="canonical"]') out = out.replace(/<link\b[^>]*rel="canonical"[^>]*\/?>/gi, '');
+          else if (sel === 'meta[name="robots"]') out = out.replace(/<meta\b[^>]*name="robots"[^>]*\/?>/gi, '');
+          else if (sel === 'head') h.element({ append(chunk) { out = out.replace('</head>', `${chunk}</head>`); headBuf.push(chunk); } });
+        }
+        return new Response(out, { status: response.status, headers: response.headers });
+      }
+    };
+    const idsRes2 = await radioGet({ request: new Request('https://web.soutalahzan.com/radio?ids=2,14'), next });
+    const idsHtml = await idsRes2.text();
+    assert.equal(idsRes2.headers.get('x-robots-tag'), 'noindex, follow');
+    assert.match(idsHtml, /<link rel="canonical" href="https:\/\/web\.soutalahzan\.com\/radio">/);
+    assert.match(idsHtml, /<meta name="robots" content="noindex, follow">/);
+    assert.equal((idsHtml.match(/rel="canonical"/g) || []).length, 1);
+  } finally {
+    globalThis.HTMLRewriter = prev;
+  }
+});
+
+// Helper HTMLRewriter mock that preserves rewritten HTML in Response body for functions/track.js & reciter.js
+function installHeadAndSlotRewriter(baseHtml) {
+  const prev = globalThis.HTMLRewriter;
+  globalThis.HTMLRewriter = class {
+    constructor() { this.handlers = []; }
+    on(selector, handler) { this.handlers.push([selector, handler]); return this; }
+    transform(response) {
+      let out = baseHtml;
+      for (const [sel, h] of this.handlers) {
+        if (sel === 'title') out = out.replace(/<title>[\s\S]*?<\/title>/gi, '');
+        else if (sel === 'meta[name="description"]') out = out.replace(/<meta\b[^>]*name="description"[^>]*\/?>/gi, '');
+        else if (sel === 'link[rel="canonical"]') out = out.replace(/<link\b[^>]*rel="canonical"[^>]*\/?>/gi, '');
+        else if (sel === 'meta[name="robots"]') out = out.replace(/<meta\b[^>]*name="robots"[^>]*\/?>/gi, '');
+        else if (sel === 'meta[property^="og:"]') out = out.replace(/<meta\b[^>]*property="og:[^"]*"[^>]*\/?>/gi, '');
+        else if (sel === 'meta[name^="twitter:"]') out = out.replace(/<meta\b[^>]*name="twitter:[^"]*"[^>]*\/?>/gi, '');
+        else if (sel === 'head') h.element({ append(chunk) { out = out.replace('</head>', `${chunk}</head>`); } });
+        else if (sel === '[data-seo-slot]') h.element({
+          setAttribute() {},
+          setInnerContent(html) { out = out.replace(/<div data-seo-slot="[^"]*">[\s\S]*?<\/div>/, `<div data-seo-slot="filled">${html}</div>`); },
+        });
+      }
+      return new Response(out, { status: response.status, headers: response.headers });
+    }
+  };
+  return () => { globalThis.HTMLRewriter = prev; };
+}
+
+test('trackFunctionEmitsDistinctTitlesRichContentAndCanonicalFor21009And27535', async () => {
+  const baseHtml = '<html><head><title>صوت الأحزان</title></head><body><div data-seo-slot="track">جاري التحميل...</div></body></html>';
+  const restoreRewriter = installHeadAndSlotRewriter(baseHtml);
+  const prevFetch = globalThis.fetch;
+
+  const db = {
+    21009: {
+      id: 21009, title: '001 - دموع مصابك', reciter_name: 'محمد باقر الخاقاني', reciter_id: 14,
+      image_url: 'https://soutalahzan.com/a.jpg', category: 'hussainiya_poems', duration: '7:31',
+      created_at: '2026-11-02T17:28:16Z', lyrics: null, album: 'دموع مصابك', occasion: null, year: '2026', location: null,
+    },
+    27535: {
+      id: 27535, title: 'دموع مصابك', reciter_name: 'محمد باقر الخاقاني', reciter_id: 14,
+      image_url: 'https://soutalahzan.com/b.jpg', category: 'قصائد حسينية', duration: '7:32',
+      created_at: '2026-11-13T06:15:51Z', lyrics: null, album: null, occasion: null, year: null, location: null,
+    },
+  };
+
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/audio_library?id=eq.21009')) return Response.json([db[21009]]);
+    if (u.includes('/audio_library?id=eq.27535')) return Response.json([db[27535]]);
+    if (u.includes('/reciters?id=eq.14')) return Response.json([{ id: 14 }]);
+    return Response.json([]);
+  };
+
+  try {
+    const next = async () => new Response(baseHtml, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+    const r1 = await trackGet({ request: new Request('https://web.soutalahzan.com/track?id=21009&utm_source=test'), next });
+    const r2 = await trackGet({ request: new Request('https://web.soutalahzan.com/track?id=27535'), next });
+    const h1 = await r1.text();
+    const h2 = await r2.text();
+
+    assert.equal(r1.status, 200);
+    assert.equal(r2.status, 200);
+    const title1 = h1.match(/<title>(.*?)<\/title>/)?.[1];
+    const title2 = h2.match(/<title>(.*?)<\/title>/)?.[1];
+    assert.notEqual(title1, title2);
+    assert.match(title1, /إصدار 2026/);
+    assert.match(title2, /قصائد حسينية، 7:32/);
+    assert.match(h1, /<link rel="canonical" href="https:\/\/web\.soutalahzan\.com\/track\?id=21009">/);
+    assert.match(h2, /<link rel="canonical" href="https:\/\/web\.soutalahzan\.com\/track\?id=27535">/);
+    assert.match(h1, /href="\/category\/hussainiya_poems"/);
+    assert.match(h2, /href="\/category\/hussainiya_poems"/);
+    assert.match(h1, /"MusicRecording"/);
+    assert.match(h1, /"BreadcrumbList"/);
+
+    // Invalid id returns 404 + noindex, follow (no soft 404)
+    const rBad = await trackGet({ request: new Request('https://web.soutalahzan.com/track'), next });
+    assert.equal(rBad.status, 404);
+    assert.equal(rBad.headers.get('x-robots-tag'), 'noindex, follow');
+  } finally {
+    globalThis.fetch = prevFetch;
+    restoreRewriter();
+  }
+});
+
+test('reciterFunctionHandlesAlbumFilterWithout404AndCanonicalizesToReciter', async () => {
+  const baseHtml = '<html><head><title>صوت الأحزان</title></head><body><div data-seo-slot="reciter">جاري التحميل...</div></body></html>';
+  const restoreRewriter = installHeadAndSlotRewriter(baseHtml);
+  const prevFetch = globalThis.fetch;
+
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/reciters?id=eq.14')) return Response.json([{ id: 14, name: 'محمد باقر الخاقاني', image_url: 'https://soutalahzan.com/r.jpg' }]);
+    if (u.includes('/audio_library?reciter_id=eq.14')) return Response.json([{ id: 21009, title: 'دموع مصابك', album: 'دموع مصابك' }]);
+    return Response.json([]);
+  };
+
+  try {
+    const next = async () => new Response(baseHtml, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+    const rClean = await reciterGet({ request: new Request('https://web.soutalahzan.com/reciter?id=14'), next });
+    assert.equal(rClean.status, 200);
+    assert.equal(rClean.headers.get('x-robots-tag'), null);
+    const hClean = await rClean.text();
+    assert.match(hClean, /<link rel="canonical" href="https:\/\/web\.soutalahzan\.com\/reciter\?id=14">/);
+    assert.doesNotMatch(hClean, /noindex/);
+
+    const rAlbum = await reciterGet({ request: new Request('https://web.soutalahzan.com/reciter?id=14&album=%D8%BA%D9%8A%D8%B1-%D9%85%D9%88%D8%AC%D9%88%D8%AF'), next });
+    assert.equal(rAlbum.status, 200);
+    assert.equal(rAlbum.headers.get('x-robots-tag'), 'noindex, follow');
+    const hAlbum = await rAlbum.text();
+    assert.match(hAlbum, /<link rel="canonical" href="https:\/\/web\.soutalahzan\.com\/reciter\?id=14">/);
+    assert.match(hAlbum, /<meta name="robots" content="noindex, follow">/);
+    assert.match(hAlbum, /"BreadcrumbList"/);
+  } finally {
+    globalThis.fetch = prevFetch;
+    restoreRewriter();
+  }
+});
+
+test('sitemapFunctionUsesParallelBatchesExcludesInvalidUrlsAndCaches', async () => {
+  const prevFetch = globalThis.fetch;
+  const prevCaches = globalThis.caches;
+  const store = new Map();
+  let fetchCalls = 0;
+
+  globalThis.caches = {
+    default: {
+      async match(req) { const v = store.get(req.url); return v ? v.clone() : undefined; },
+      async put(req, res) { store.set(req.url, res); },
+    },
+  };
+  globalThis.fetch = async (url) => {
+    fetchCalls++;
+    const u = String(url);
+    if (u.includes('/reciters?')) {
+      return new Response(JSON.stringify([
+        { id: 14, name: 'محمد باقر الخاقاني', created_at: '2026-11-01T00:00:00Z' },
+        { id: 99, name: 'مجهول', created_at: '2026-11-01T00:00:00Z' },
+      ]), { headers: { 'content-type': 'application/json', 'content-range': '0-1/2' } });
+    }
+    if (u.includes('/audio_library?')) {
+      return new Response(JSON.stringify([
+        { id: 21009, created_at: '2026-11-02T17:28:16Z' },
+        { id: 27535, created_at: '2026-11-13T06:15:51Z' },
+      ]), { headers: { 'content-type': 'application/json', 'content-range': '0-1/2' } });
+    }
+    throw new Error('Unexpected fetch ' + u);
+  };
+
+  try {
+    const res1 = await sitemapGet({
+      request: new Request('https://web.soutalahzan.com/sitemap.xml'),
+      next: async () => new Response('<urlset/>'),
+      waitUntil: () => {},
+    });
+    assert.equal(res1.status, 200);
+    assert.match(res1.headers.get('cache-control') || '', /s-maxage=3600/);
+    const xml = await res1.text();
+    assert.match(xml, /<loc>https:\/\/web\.soutalahzan\.com\/track\?id=21009<\/loc>/);
+    assert.match(xml, /<loc>https:\/\/web\.soutalahzan\.com\/track\?id=27535<\/loc>/);
+    assert.match(xml, /<loc>https:\/\/web\.soutalahzan\.com\/reciter\?id=14<\/loc>/);
+    assert.doesNotMatch(xml, /reciter\?id=99/);
+    assert.doesNotMatch(xml, /\?ids=|&amp;album=|\/category\/afrah/);
+    assert.equal(fetchCalls, 2);
+
+    // Second request hits edge cache with 0 Supabase fetches
+    const res2 = await sitemapGet({
+      request: new Request('https://web.soutalahzan.com/sitemap.xml'),
+      next: async () => new Response('<urlset/>'),
+      waitUntil: () => {},
+    });
+    assert.equal(res2.status, 200);
+    assert.equal(fetchCalls, 2);
+  } finally {
+    globalThis.fetch = prevFetch;
+    globalThis.caches = prevCaches;
+  }
+});
+
+test('robotsAndRadioStaticExportMatchSeoRules', { skip: !existsSync(new URL('../../out/robots.txt', import.meta.url)) && 'out/ not built' }, () => {
+  const root = new URL('../../', import.meta.url);
+  const robots = readFileSync(new URL('out/robots.txt', root), 'utf8');
+  assert.doesNotMatch(robots, /Disallow:\s*\/developers/i);
+  assert.doesNotMatch(robots, /Disallow:\s*\/settings/i);
+  assert.doesNotMatch(robots, /Disallow:\s*\/account/i);
+  assert.doesNotMatch(robots, /Disallow:\s*\/profile/i);
+  assert.match(robots, /Disallow:\s*\/admin/);
+  assert.match(robots, /Disallow:\s*\/studio/);
+
+  const radioHtml = readFileSync(new URL('out/radio.html', root), 'utf8');
+  assert.ok(radioHtml.includes('<link rel="canonical" href="https://web.soutalahzan.com/radio"/>'));
+
+  for (const p of ['settings', 'account', 'profile']) {
+    const html = readFileSync(new URL(`out/${p}.html`, root), 'utf8');
+    assert.match(html, /name="robots" content="noindex, follow"/, p);
+  }
 });

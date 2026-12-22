@@ -66,7 +66,13 @@ test('aComputerStaysHoweverNarrowItsWindow', () => {
 
 test('searchEnginesAndPageCheckersReadThePageItself', () => {
   assert.equal(opened('/', GOOGLEBOT_PHONE), null);
+  assert.equal(opened('/track?id=21009', GOOGLEBOT_PHONE), null);
+  assert.equal(opened('/reciter?id=14', GOOGLEBOT_PHONE), null);
   assert.equal(opened('/track?id=12', `${ANDROID} Lighthouse`), null);
+  assert.equal(opened('/track?id=12', `${ANDROID} Google-InspectionTool`), null);
+  assert.equal(opened('/track?id=12', `${ANDROID} GoogleOther`), null);
+  assert.equal(opened('/track?id=12', `${ANDROID} Mediapartners-Google`), null);
+  assert.equal(opened('/track?id=12', `${ANDROID} Google-Read-Aloud`), null);
 });
 
 test('aReturnFromGoogleStaysToBeReadHere', () => {
