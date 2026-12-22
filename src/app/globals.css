@@ -468,6 +468,32 @@ button {
   font-weight: 700;
 }
 
+.play-btn {
+  position: absolute;
+  bottom: 8px;
+  inset-inline-end: 8px;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--gold-gradient);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--on-primary);
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.2s ease, transform 0.2s ease, filter 0.2s ease;
+  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.35);
+}
+.card:hover .play-btn {
+  opacity: 1;
+  transform: translateY(0);
+}
+.play-btn:hover {
+  transform: scale(1.05);
+  filter: brightness(1.08);
+}
+
 .big-play-btn {
   width: 56px;
   height: 56px;
@@ -487,6 +513,24 @@ button {
   filter: brightness(1.06);
 }
 
+.btn-play-large {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--gold-gradient);
+  border: none;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  cursor: pointer;
+  transition: transform 0.1s ease, filter 0.2s;
+  color: var(--on-primary);
+}
+.btn-play-large:hover {
+  transform: scale(1.04);
+  filter: brightness(1.08);
+}
+
 /* ================== Audio Visualizer (TrackRows) ================== */
 .audio-visualizer {
   display: flex;
@@ -499,7 +543,7 @@ button {
 }
 .audio-visualizer .wave-bar {
   width: 3px;
-  background-color: var(--primary);
+  background: var(--gold-gradient);
   border-radius: 2px;
   height: 4px;
 }
@@ -712,7 +756,7 @@ button {
   width: 68px;
   height: 68px;
   flex-shrink: 0;
-  background: var(--primary);
+  background: var(--gold-gradient);
   opacity: 0.15;
   pointer-events: none;
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='88' height='88' viewBox='0 0 88 88'%3E%3Cg fill='none' stroke='%23000' stroke-width='2'%3E%3Crect x='22' y='22' width='44' height='44' rx='3'/%3E%3Crect x='22' y='22' width='44' height='44' rx='3' transform='rotate(45 44 44)'/%3E%3Ccircle cx='44' cy='44' r='8'/%3E%3Cpath d='M44 4V16M44 72V84M4 44H16M72 44H84M16 16L24 24M72 16L64 24M16 72L24 64M72 72L64 64'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
@@ -727,7 +771,7 @@ button {
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: var(--primary);
+  background: var(--gold-gradient);
   opacity: 0.15;
   pointer-events: none;
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='88' height='88' viewBox='0 0 88 88'%3E%3Cg fill='none' stroke='%23000' stroke-width='1.2'%3E%3Crect x='24' y='24' width='40' height='40'/%3E%3Crect x='24' y='24' width='40' height='40' transform='rotate(45 44 44)'/%3E%3Ccircle cx='44' cy='44' r='7'/%3E%3Cpath d='M0 0L24 24M88 0L64 24M0 88L24 64M88 88L64 64M44 0V15M44 73V88M0 44H15M73 44H88'/%3E%3C/g%3E%3C/svg%3E") center / 88px 88px repeat,
