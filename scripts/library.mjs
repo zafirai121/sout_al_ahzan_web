@@ -17,6 +17,7 @@
 import {
   call, bucket, rows, keyOf, linkOf, AUDIO, IMAGE, stem, norm, words, majority, titleOf, seconds,
 } from './upkeep.mjs';
+import { withPairs } from '../cloudflare/aac96.js';
 
 const MODE = process.env.MODE || 'plan';
 
@@ -41,6 +42,10 @@ const walk = (v) => {
   else if (v && typeof v === 'object') Object.values(v).forEach(walk);
 };
 tracks.forEach(walk); reciters.forEach(walk); profiles.forEach(walk); playlists.forEach(walk);
+// An AAC copy and the MP3 it came from (X.m4a beside X.mp3, cloudflare/aac96.js) are one
+// file: whichever the track points to, the other is neither imported as another track nor
+// deleted as an upload no track uses (the MP3 is kept a while so the change can be undone)
+for (const key of withPairs(used)) used.add(key);
 
 // How the tracks keep their length (seconds as a number, or text)
 const durations = tracks.map((t) => t.duration).filter((d) => d != null);

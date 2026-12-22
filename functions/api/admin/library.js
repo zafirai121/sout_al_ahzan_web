@@ -8,10 +8,11 @@
 // POST { action: 'list', cursor }          → a page of the bucket: [[key, size, uploaded, etag, type]]
 // POST { action: 'rows', table, from }     → a page of a table as the service role reads it
 // POST { action: 'insert', rows }          → new audio_library rows (20 at most), each file and cover in the bucket;
-//                                            a row whose file a track already has is not added again
+//                                            a row whose file a track already has is not added again, nor one
+//                                            whose file's MP3 or AAC pair a track has (cloudflare/aac96.js)
 // POST { action: 'delete-tracks', ids }    → audio_library rows (20 at most) whose file is missing from the bucket
 // POST { action: 'delete-uploads', keys }  → objects under user_uploads/ (12 at most) older than two days that no
-//                                            track or profile points to, with their small copies
+//                                            track or profile points to (nor to its MP3 or AAC pair), with their small copies
 // POST { action: 'retitle', changes }      → new titles for audio_library rows (20 at most)
 // POST { action: 'reciter', ids, reciter | like } → audio_library rows (20 at most) given the name and id of a
 //                                            row of the reciters table, or of the track like; the rows as
@@ -44,7 +45,8 @@ import { json, db, quotedList } from '../../../cloudflare/server-api.js';
 import { SUPABASE_URL } from '../../../cloudflare/seo.js';
 import { githubWorkflowCaller } from '../../../cloudflare/github-oidc.js';
 import { bucketKeyOf as keyOf, secondsOf } from '../../../cloudflare/recordings.js';
-import { removeTrack } from '../../../cloudflare/copies.js';
+import { removeTrack, usedElsewhere } from '../../../cloudflare/copies.js';
+import { pairedKeys } from '../../../cloudflare/aac96.js';
 import { thumbKeys } from '../../../cloudflare/thumbs.js';
 
 const WORKFLOW = {
@@ -108,6 +110,10 @@ async function handle({ request, env }) {
       if (typeof r.title !== 'string' || !r.title.trim() || r.title.length > 300) return json({ error: 'invalid title', row }, 400);
       const file = keyOf(r.file_url);
       if (!file || !(await env.R2.head(file))) return json({ error: 'file not in the bucket', row }, 400);
+      // The AAC copy of a track's MP3, or the MP3 of a track's copy (cloudflare/aac96.js): the same recording
+      for (const other of pairedKeys(file)) {
+        if (await usedElsewhere(env, other)) return json({ error: 'its MP3 or AAC pair is a track already', row }, 400);
+      }
       if (r.image_url != null) {
         const cover = keyOf(r.image_url);
         if (!cover || !(await env.R2.head(cover))) return json({ error: 'cover not in the bucket', row }, 400);
@@ -157,6 +163,10 @@ async function handle({ request, env }) {
       if (Date.now() - head.uploaded.getTime() < TWO_DAYS) { kept.push([key, 'too recent']); continue; }
       const url = `${OWN}${key}`;
       if ((await pointedTo(env, 'file_url', url)) || (await pointedTo(env, 'image_url', url))) { kept.push([key, 'a track uses it']); continue; }
+      // Its MP3 or AAC pair (cloudflare/aac96.js) is what a track points to: kept with it
+      let paired = false;
+      for (const other of pairedKeys(key)) if (await usedElsewhere(env, other)) paired = true;
+      if (paired) { kept.push([key, 'a track uses its pair']); continue; }
       if (/\/image_/.test(key)) {
         const res = await db(env, `profiles?select=id&avatar_url=eq.${encodeURIComponent(url)}&limit=1`);
         if (!res.ok || (await res.json()).length) { kept.push([key, 'a profile may use it']); continue; }

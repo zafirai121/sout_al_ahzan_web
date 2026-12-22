@@ -3,6 +3,8 @@
 // delete_audio_track_admin, whose "secret" was shipped inside the app.
 // Admin only (see cloudflare/server-api.js).
 import { json, getCaller, db } from '../../../cloudflare/server-api.js';
+import { usedElsewhere } from '../../../cloudflare/copies.js';
+import { pairToRemove } from '../../../cloudflare/aac96.js';
 
 const R2_PUBLIC_PREFIX = 'https://soutalahzan.com/';
 
@@ -27,8 +29,16 @@ export async function onRequestPost({ request, env }) {
   for (const url of [row.file_url, row.image_url]) {
     if (env.R2 && typeof url === 'string' && url.startsWith(`${R2_PUBLIC_PREFIX}user_uploads/`)) {
       const key = decodeURIComponent(url.slice(R2_PUBLIC_PREFIX.length));
+      // Its MP3 kept beside its AAC copy, or the copy made of it (cloudflare/aac96.js), unless another
+      // track uses that: found before the file goes (the copy's metadata names its MP3)
+      const pair = await pairToRemove(env.R2, key);
       await env.R2.delete(key);
       removed.push(key);
+      for (const other of pair) {
+        if (await usedElsewhere(env, other)) continue;
+        await env.R2.delete(other);
+        removed.push(other);
+      }
     }
   }
 

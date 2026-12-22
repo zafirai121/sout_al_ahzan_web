@@ -6,6 +6,7 @@
 import { db, quotedList } from './server-api.js';
 import { BUCKET_HOSTS, bucketKeyOf, playlistAfter } from './recordings.js';
 import { thumbKeys } from './thumbs.js';
+import { pairToRemove } from './aac96.js';
 
 const AS_JSON = { httpMetadata: { contentType: 'application/json' } };
 
@@ -57,6 +58,8 @@ export async function removeTrack(env, row, kept) {
     if (!key || key.startsWith('thumbs/') || key.startsWith('backups/')) continue;
     if (await usedElsewhere(env, key, link)) continue;
     files.push(key, ...thumbKeys(key));
+    // Its MP3 kept beside its AAC copy, or the copy made of it (./aac96.js), unless another track uses that
+    for (const other of await pairToRemove(env.R2, key)) if (!(await usedElsewhere(env, other))) files.push(other);
   }
   if (files.length) await env.R2.delete(files);
   return { likes: likers.length, files: files.filter((k) => !k.startsWith('thumbs/')).length };

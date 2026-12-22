@@ -4,10 +4,12 @@
 // copy of (the same file content, or a title sharing its words), with links to
 // listen. Nothing is changed.
 import { bucket, rows, keyOf, linkOf, words, AUDIO, seconds } from './upkeep.mjs';
+import { withPairs } from '../cloudflare/aac96.js';
 
 const objects = await bucket();
 const tracks = await rows('audio_library');
-const used = new Set(tracks.map((t) => keyOf(t.file_url)).filter(Boolean));
+// A track's AAC copy and its MP3 (cloudflare/aac96.js) are one file: the MP3 kept beside it is not an orphan
+const used = withPairs(new Set(tracks.map((t) => keyOf(t.file_url)).filter(Boolean)));
 const byKey = new Map(objects.map((o) => [o.key, o]));
 const folderOf = (key) => key.split('/')[0];
 
