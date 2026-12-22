@@ -20,7 +20,7 @@ const jsonLd = [
     '@context': 'https://schema.org',
     '@type': 'WebSite',
     name: 'صوت الأحزان',
-    alternateName: ['Sout Al Ahzan', 'Soutalahzan'],
+    alternateName: ['Sawt Al-Ahzan', 'Sout Al-Ahzan'],
     url: SITE_URL,
     inLanguage: 'ar',
     potentialAction: {
