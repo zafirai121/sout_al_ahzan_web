@@ -177,7 +177,7 @@
 .category-reciters-rail {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: 6px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;

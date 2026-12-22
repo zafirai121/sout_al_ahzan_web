@@ -405,7 +405,7 @@ button {
   flex-wrap: nowrap;
   overflow-x: auto;
   overflow-y: hidden;
-  gap: 24px;
+  gap: 6px;
   padding-bottom: 16px;
   -ms-overflow-style: none;
   scrollbar-width: none;
@@ -422,8 +422,8 @@ button {
 .card {
   background-color: transparent;
   border: 1px solid transparent;
-  border-radius: 14px;
-  padding: 12px;
+  border-radius: 12px;
+  padding: 8px;
   transition: background-color 0.2s ease, border-color 0.2s ease;
   cursor: pointer;
   position: relative;

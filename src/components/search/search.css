@@ -204,8 +204,9 @@
 
 .search-reciters {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
-  gap: 28px 20px;
+  grid-template-columns: repeat(auto-fill, minmax(144px, 1fr));
+  column-gap: 8px;
+  row-gap: 12px;
 }
 
 .search-more {
@@ -249,8 +250,9 @@
 }
 .search-skeleton--grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
-  gap: 28px 20px;
+  grid-template-columns: repeat(auto-fill, minmax(144px, 1fr));
+  column-gap: 8px;
+  row-gap: 12px;
 }
 .search-skeleton--grid span { height: auto; aspect-ratio: 1; border-radius: 50%; }
 @media (prefers-reduced-motion: reduce) {

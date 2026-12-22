@@ -127,11 +127,12 @@
 .home-row {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: clamp(150px, 14vw, 188px);
-  gap: 20px;
+  grid-auto-columns: clamp(148px, 13.8vw, 184px);
+  gap: 4px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scroll-snap-type: x mandatory;
+  scroll-padding-inline: 4px;
   scrollbar-width: none;
   padding-bottom: 4px;
 }
@@ -160,8 +161,8 @@
 /* ---------- Track cards ---------- */
 .home-card {
   min-width: 0;
-  padding: 10px;
-  border-radius: 14px;
+  padding: 8px;
+  border-radius: 12px;
   border: 1px solid transparent;
   transition: background-color 0.2s ease, border-color 0.2s ease;
 }
@@ -255,9 +256,9 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
-  padding: 10px;
-  border-radius: 14px;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 12px;
   border: 1px solid transparent;
   text-align: center;
   transition: background-color 0.2s ease, border-color 0.2s ease;
@@ -497,7 +498,7 @@ a.home-recent-sub:hover { color: var(--text-bright); text-decoration: underline;
 }
 
 /* ---------- More from a reciter: tall cards, the cover filling them ---------- */
-.home-row--wide { grid-auto-columns: clamp(300px, 26vw, 430px); gap: 22px; }
+.home-row--wide { grid-auto-columns: clamp(300px, 26vw, 430px); gap: 14px; }
 .more-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .more-card-label {
   font-size: 15px;
