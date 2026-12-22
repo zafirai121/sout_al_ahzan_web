@@ -114,13 +114,17 @@ export default function HomeClient(initialData: HomeClientProps) {
       {recentTracks.length > 0 ? <RecentTracks tracks={recentTracks} /> : null}
 
       {releases.length > 0 ? (
-        <Shelf title="أحدث الإصدارات" href="/explore?type=recent">
+        <Shelf
+          title="أحدث الإصدارات"
+          href="/explore?type=recent"
+          resetKey={`${releases[0].reciterId}:${releases[0].album || releases[0].title}`}
+        >
           {releases.map(item => <NewReleaseCard key={item.reciterId} item={item} onHoverCover={setHoveredCover} />)}
         </Shelf>
       ) : null}
 
       {reciters.length > 0 ? (
-        <Shelf title="الرواديد" href="/explore?type=reciters">
+        <Shelf title="الرواديد" href="/explore?type=reciters" resetKey={String(reciters[0].id)}>
           {reciters.map(item => <ReciterCard key={item.id} item={item} onHoverCover={setHoveredCover} />)}
         </Shelf>
       ) : null}
@@ -132,7 +136,7 @@ export default function HomeClient(initialData: HomeClientProps) {
       <CategoryShelf title="مواليد وأفراح" subtitle="من المواليد والأناشيد، الأكثر استماعاً" href="/category/afrah" codes={['muwalid', 'nasheed']} />
 
       {fridayTracks.length > 0 ? (
-        <Shelf title="أدعية ومناجاة" subtitle={dayLine || undefined} href="/category/dua">
+        <Shelf title="أدعية ومناجاة" subtitle={dayLine || undefined} href="/category/dua" resetKey={String(fridayTracks[0].id)}>
           {fridayTracks.map(item => <TrackCard key={item.id} item={item} onHoverCover={setHoveredCover} />)}
         </Shelf>
       ) : null}
@@ -142,7 +146,7 @@ export default function HomeClient(initialData: HomeClientProps) {
       <NewReciters />
 
       {likedTracks.length > 0 ? (
-        <Shelf title="المفضلة" href="/playlists?id=likes">
+        <Shelf title="المفضلة" href="/playlists?id=likes" resetKey={String(likedTracks[likedTracks.length - 1].id)}>
           {likedTracks.slice(-12).reverse().map(item => <TrackCard key={item.id} item={item} onHoverCover={setHoveredCover} />)}
         </Shelf>
       ) : null}

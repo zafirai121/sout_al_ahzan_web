@@ -223,6 +223,7 @@ export default function ReciterClient() {
         <Shelf
           title="الإصدارات"
           outlined
+          resetKey={albums[0]?.name}
           action={owner ? (
             <button type="button" className="reciter-edit" onClick={() => setEditing(true)}>
               <Pencil size={15} strokeWidth={2.5} />تعديل الإصدارات

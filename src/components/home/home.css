@@ -130,6 +130,7 @@
   grid-auto-columns: clamp(148px, 13.8vw, 184px);
   gap: 4px;
   overflow-x: auto;
+  overflow-anchor: none;
   overscroll-behavior-x: contain;
   scroll-snap-type: x mandatory;
   scroll-padding-inline: 4px;
