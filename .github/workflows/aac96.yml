@@ -1,0 +1,152 @@
+name: AAC 96
+
+# The library's MP3s made AAC 96 (scripts/audio/aac96_ci.py, through
+# /api/admin/audio, which checks every step again with this workflow's own
+# GitHub token: this repository by its numbers, main, started by hand):
+#   plan          which tracks a run would convert and swap; changes nothing
+#   convert       converts [count] tracks (the most listened first) on [jobs]
+#                 runners and writes each copy beside its MP3 (X.m4a); the
+#                 tracks still play their MP3
+#   convert-swap  the same, then moves the tracks converted to their copy
+#   swap          moves the tracks already converted to their copy
+#   unswap        moves the tracks named (ids) back to their MP3
+# Nothing is deleted: each MP3 stays beside its copy. Run it again and it
+# goes on: what the bucket has already is not converted again.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'plan, convert, convert-swap, swap or unswap'
+        type: choice
+        options: [plan, convert, convert-swap, swap, unswap]
+        default: plan
+      ids:
+        description: 'Only these tracks (ids, separated by spaces or commas); unswap needs them'
+        type: string
+        required: false
+      count:
+        description: 'Tracks in this run at most (1 to 2000)'
+        type: string
+        default: '50'
+      jobs:
+        description: 'Runners converting side by side (1 to 6)'
+        type: choice
+        options: ['1', '2', '3', '4', '5', '6']
+        default: '4'
+
+# One run at a time: a second waits for the first
+concurrency:
+  group: aac96
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  plan:
+    if: inputs.mode != 'unswap'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      runners: ${{ steps.plan.outputs.runners }}
+      todo: ${{ steps.plan.outputs.todo }}
+      ready: ${{ steps.plan.outputs.ready }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Plan
+        id: plan
+        env:
+          IDS: ${{ inputs.ids }}
+          COUNT: ${{ inputs.count }}
+          JOBS: ${{ inputs.jobs }}
+        run: python3 scripts/audio/aac96_ci.py plan --ids "$IDS" --count "$COUNT" --jobs "$JOBS" --out plan.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: plan
+          path: plan.json
+          retention-days: 30
+
+  convert:
+    needs: plan
+    if: (inputs.mode == 'convert' || inputs.mode == 'convert-swap') && needs.plan.outputs.todo != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: plan
+      - name: Convert (runner ${{ matrix.shard }})
+        env:
+          SHARD: ${{ matrix.shard }}
+          RUNNERS: ${{ needs.plan.outputs.runners }}
+        run: python3 scripts/audio/aac96_ci.py convert --plan plan.json --shard "$SHARD" --of "$RUNNERS" --out "results-$SHARD.jsonl"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: results-${{ matrix.shard }}
+          path: results-${{ matrix.shard }}.jsonl
+          retention-days: 30
+          if-no-files-found: ignore
+
+  swap:
+    needs: [plan, convert]
+    # After the runners, even when one failed: the tracks converted and checked are moved, the rest wait
+    if: always() && needs.plan.result == 'success' && (inputs.mode == 'swap' || (inputs.mode == 'convert-swap' && needs.convert.result != 'cancelled'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: plan
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: inputs.mode == 'convert-swap'
+        with:
+          pattern: results-*
+          path: results
+          merge-multiple: true
+      - name: Swap
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          if [ "$MODE" = convert-swap ]; then results=results; else results=; fi
+          python3 scripts/audio/aac96_ci.py swap --plan plan.json --results "$results"
+
+  unswap:
+    if: inputs.mode == 'unswap'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Unswap
+        env:
+          IDS: ${{ inputs.ids }}
+        run: python3 scripts/audio/aac96_ci.py unswap --ids "$IDS"
