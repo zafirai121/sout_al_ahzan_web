@@ -8,17 +8,23 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import {
-  CircleArrowDown, Heart, ListMusic, LoaderCircle, MicVocal, Pause, Play, Repeat, Shuffle,
+  CircleArrowDown, Headphones, Heart, ListMusic, LoaderCircle, MicVocal, Pause, Play, Repeat, Shuffle,
   SkipBack, SkipForward, SquarePlay, Volume1, Volume2, VolumeX,
 } from 'lucide-react';
 import { usePlayer } from '@/context/PlayerContext';
 import { usePlaylists } from '@/context/PlaylistContext';
+import { supabase } from '@/lib/supabase';
+import { getTrackData } from '@/utils/data_mapper';
 import { downloadSaid, downloadTrack } from '@/utils/download';
 import { thumb } from '@/utils/image';
 import { paletteStyle, usePalette } from '@/utils/palette';
 import { hasNext as leadsOn, positionState, stoppedAfterFailures } from '@/lib/player_rules';
 import { countOf, MINUTES, SECONDS } from '@/utils/plural';
+import { DbAudioTrack, Track } from '@/types';
 import './player.css';
+
+const POPULAR_COLS = 'id,title,reciter_name,reciter_id,file_url,image_url,category,album,duration,listen_count';
+let popularQueueCache: Track[] | null = null;
 
 // Whether this browser lets a page set the volume: iPhones and iPads don't
 // (their own buttons do), so the slider is not offered there, only mute
@@ -96,8 +102,8 @@ function Slider({ value, max, label, valueText, onInput, onCommit, className = '
 export default function PlayerBar() {
   const player = usePlayer();
   const {
-    currentTrack, isPlaying, togglePlayPause, setPlaying, toggleShuffle, isShuffle,
-    playPrevious, playNext, activeQueue, toggleRepeat, isRepeat, contextView,
+    currentTrack, isPlaying, togglePlayPause, toggleShuffle, isShuffle,
+    playPrevious, playNext, playQueue, activeQueue, toggleRepeat, isRepeat, contextView,
     toggleNowPlaying, toggleQueue, lyricsOpen, toggleLyrics, duration, audioRef, volume, isMuted, seekTo, setVolume, setIsMuted, failure,
   } = player;
   const { toggleLike, isLiked } = usePlaylists();
@@ -111,6 +117,7 @@ export default function PlayerBar() {
   const [buffering, setBuffering] = useState(false);
   const [failed, setFailed] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [startingPopular, setStartingPopular] = useState(false);
   const [note, setNote] = useState('');
 
   // The audio element tells the time a few times a second: enough for a bar
@@ -193,10 +200,53 @@ export default function PlayerBar() {
     window.setTimeout(() => setNote(n => (n === text ? '' : n)), 4000);
   };
 
+  const startPopular = async () => {
+    if (startingPopular) return;
+    if (popularQueueCache && popularQueueCache.length > 0) {
+      playQueue(popularQueueCache, 0);
+      return;
+    }
+    setStartingPopular(true);
+    try {
+      const { data } = await supabase
+        .from('audio_library')
+        .select(POPULAR_COLS)
+        .order('listen_count', { ascending: false, nullsFirst: false })
+        .limit(20);
+      const playable = ((data as DbAudioTrack[] | null) ?? [])
+        .map(getTrackData)
+        .filter(t => Boolean(t.audioUrl));
+      if (playable.length > 0) {
+        popularQueueCache = playable;
+        playQueue(playable, 0);
+      }
+    } catch (err) {
+      console.warn('Quick-play popular tracks failed:', err);
+    } finally {
+      setStartingPopular(false);
+    }
+  };
+
   if (!currentTrack) {
     return (
-      <footer className="player player--empty">
-        <p>اختر قصيدة لتبدأ الاستماع</p>
+      <footer className="player player--empty" aria-label="المشغّل">
+        <div className="player-empty-inner">
+          <span className="player-empty-icon" aria-hidden="true">
+            <Headphones size={18} />
+          </span>
+          <p className="player-empty-text">اختر قصيدة لتبدأ الاستماع</p>
+          <button
+            type="button"
+            className="player-empty-cta"
+            onClick={startPopular}
+            disabled={startingPopular}
+          >
+            {startingPopular
+              ? <LoaderCircle size={14} className="player-spin" aria-hidden="true" />
+              : <Play size={14} fill="currentColor" strokeWidth={0} aria-hidden="true" />}
+            <span>{startingPopular ? 'جارٍ التحميل…' : 'شغّل من الأكثر استماعاً'}</span>
+          </button>
+        </div>
       </footer>
     );
   }

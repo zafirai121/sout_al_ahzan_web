@@ -249,6 +249,8 @@ function Results({ query }: { query: string }) {
   if (found.status === 'failed') {
     return (
       <div className="search-empty">
+        <span className="empty-ornament-band" aria-hidden="true" />
+        <span className="empty-ornament" aria-hidden="true" />
         <p>تعذّر البحث. تحقّق من اتصالك بالإنترنت ثم أعد المحاولة.</p>
         <button type="button" className="btn-gold" onClick={() => setAttempt(a => a + 1)}>إعادة المحاولة</button>
       </div>
@@ -260,6 +262,8 @@ function Results({ query }: { query: string }) {
     return (
       <>
         <div className="search-empty">
+          <span className="empty-ornament-band" aria-hidden="true" />
+          <span className="empty-ornament" aria-hidden="true" />
           <p>لا نتائج لـ «{query}».</p>
           <p className="search-empty-hint">جرّب كلمة واحدة من العنوان، أو اسم الرادود وحده.</p>
         </div>

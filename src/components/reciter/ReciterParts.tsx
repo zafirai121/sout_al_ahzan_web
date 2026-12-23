@@ -199,7 +199,11 @@ export function ReciterTop({ name, entries }: { name: string; entries: Entry[] }
   }, [entries]);
   if (tracks.length === 0) return null;
   return (
-    <Shelf title={heard ? 'الأكثر استماعاً' : 'أُضيف حديثاً'} subtitle={heard ? `أشهر مقاطع ${name}` : `أحدث ما أُضيف من ${name}`}>
+    <Shelf
+      title={heard ? 'الأكثر استماعاً' : 'أُضيف حديثاً'}
+      subtitle={heard ? `أشهر مقاطع ${name}` : `أحدث ما أُضيف من ${name}`}
+      resetKey={String(tracks[0].id)}
+    >
       {tracks.map(t => <TrackCard key={t.id} item={t} />)}
     </Shelf>
   );

@@ -120,10 +120,28 @@ export default function TrackClient() {
   // The header in the cover's colours, from the cover itself
   const palette = usePalette(track?.imageUrl);
 
-  // Keep the tab title in sync with the SEO title set by functions/track.js
+  // Keep the tab title in sync with the distinct SEO title set by functions/track.js
   useEffect(() => {
-    if (track) document.title = `${track.title} - ${track.artist} | صوت الأحزان`;
-  }, [track]);
+    if (!track || !row) return;
+    const name = track.title.trim();
+    const artist = track.artist.trim();
+    const album = typeof row.album === 'string' ? row.album.trim() : '';
+    const year = typeof row.year === 'string' ? row.year.trim() : '';
+    const cat = CATEGORY_LIST.find(c => c.id === categoryCode(row.category))?.title ?? '';
+    const dur = formatDuration(track.duration);
+    const duration = dur && dur !== '0:00' ? dur : '';
+    let qualifier = '';
+    if (album) {
+      if (album !== name) qualifier = year && !album.includes(year) ? `إصدار ${album} ${year}` : `إصدار ${album}`;
+      else if (year) qualifier = `إصدار ${year}`;
+      else qualifier = duration ? `إصدار ${album}، ${duration}` : `إصدار ${album}`;
+    } else {
+      const parts = [cat, duration].filter(Boolean);
+      if (parts.length) qualifier = parts.join('، ');
+    }
+    const head = qualifier ? `${name} (${qualifier})` : name;
+    document.title = artist ? `${head} - ${artist} | صوت الأحزان` : `${head} | صوت الأحزان`;
+  }, [track, row]);
 
   // What "play" plays: this track, the rest of its release from here on (then
   // its start), then the reciter's best known

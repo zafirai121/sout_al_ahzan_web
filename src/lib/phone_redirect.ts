@@ -14,7 +14,7 @@
 /** The web app phones are sent to */
 export const WEB_APP = 'https://zafirai121.github.io/sawt-alahzan-app/';
 
-const BOT = /bot|crawl|spider|slurp|Google-InspectionTool|Lighthouse/i;
+const BOT = /bot|crawl|spider|slurp|Google-InspectionTool|GoogleOther|Mediapartners-Google|APIs-Google|Google-Read-Aloud|Google-Safety|Lighthouse|PageSpeed/i;
 const PHONE = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i;
 
 /**

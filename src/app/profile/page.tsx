@@ -78,7 +78,11 @@ export default function ProfilePage() {
             ))}
           </ul>
           {playlists.length === 0 ? (
-            <p className="me-panel-text">لم تنشئ قوائم تشغيل بعد. أضف أي مقطع إلى قائمة من زر الخيارات بجانبه، أو احفظ ميكساً أو محطة من الرئيسية.</p>
+            <div className="me-empty">
+              <span className="empty-ornament-band" aria-hidden="true" />
+              <span className="empty-ornament empty-ornament--sm" aria-hidden="true" />
+              <p className="me-empty-text">لم تنشئ قوائم تشغيل بعد. أضف أي مقطع إلى قائمة من زر الخيارات بجانبه، أو احفظ ميكساً أو محطة من الرئيسية.</p>
+            </div>
           ) : null}
         </section>
       ) : null}

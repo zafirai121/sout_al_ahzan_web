@@ -20,7 +20,7 @@ const jsonLd = [
     '@context': 'https://schema.org',
     '@type': 'WebSite',
     name: 'صوت الأحزان',
-    alternateName: ['Sout Al Ahzan', 'Soutalahzan'],
+    alternateName: ['Sawt Al-Ahzan', 'Sout Al-Ahzan'],
     url: SITE_URL,
     inLanguage: 'ar',
     potentialAction: {
@@ -35,7 +35,13 @@ const jsonLd = [
     name: 'صوت الأحزان',
     alternateName: 'Sout Al Ahzan',
     url: SITE_URL,
-    logo: `${SITE_URL}/favicon-192.png`,
+    logo: {
+      '@type': 'ImageObject',
+      url: `${SITE_URL}/icon-512.png`,
+      width: 512,
+      height: 512,
+    },
+    image: `${SITE_URL}/icon-512.png`,
   },
 ];
 

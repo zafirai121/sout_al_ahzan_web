@@ -1,6 +1,8 @@
 // /reciter?id=123 — inject the reciter's own title/description/image, and every
 // one of their tracks into the page, release by release (cloudflare/seo-pages.js),
-// as links search engines can follow to each track.
+// as links search engines can follow to each track. Parameterized &album=... views
+// always return 200 for existing reciters with canonical -> /reciter?id=<ID> and
+// noindex, follow so release filters never create duplicate pages or stray 404s.
 import { SITE_URL, SITE_NAME, query, isValidId, withSeo } from '../cloudflare/seo.js';
 import { reciterContent } from '../cloudflare/seo-pages.js';
 import { shownTitle } from '../cloudflare/titles.js';
@@ -19,14 +21,30 @@ async function all(path) {
 }
 
 export async function onRequestGet({ request, next }) {
-  const id = new URL(request.url).searchParams.get('id');
+  const reqUrl = new URL(request.url);
+  const id = reqUrl.searchParams.get('id');
+  const hasAlbumFilter = reqUrl.searchParams.has('album');
+
   // The page, the reciter and their tracks side by side: the id is all they need
   const [response, rows, byId] = await Promise.all([
     next(),
     isValidId(id) ? query(`reciters?id=eq.${id}&select=id,name,image_url`, HOUR).catch(() => null) : null,
     isValidId(id) ? all(`audio_library?reciter_id=eq.${id}&select=id,title,album&order=id.asc`).catch(() => []) : [],
   ]);
-  if (!isValidId(id) || !response.headers.get('content-type')?.includes('text/html') || rows === null) {
+  if (!response.headers.get('content-type')?.includes('text/html')) {
+    return response;
+  }
+  if (!isValidId(id)) {
+    return withSeo(response, {
+      title: `الرادود غير موجود | ${SITE_NAME}`,
+      description: `رابط صفحة الرادود غير صالح في مكتبة ${SITE_NAME}.`,
+      url: `${SITE_URL}/reciter`,
+      type: 'website',
+      robots: 'noindex, follow',
+      status: 404,
+    });
+  }
+  if (rows === null) {
     return response;
   }
   const [reciter] = rows;
@@ -36,11 +54,13 @@ export async function onRequestGet({ request, next }) {
       description: `هذا الرادود غير موجود في مكتبة ${SITE_NAME}.`,
       url: `${SITE_URL}/reciter?id=${id}`,
       type: 'website',
+      robots: 'noindex, follow',
       status: 404,
     });
   }
 
   const name = reciter.name.trim();
+  // Always canonicalize to the clean reciter URL (even when &album=... is present)
   const url = `${SITE_URL}/reciter?id=${reciter.id}`;
   // Older uploads may carry only the name
   const found = byId.length
@@ -61,13 +81,25 @@ export async function onRequestGet({ request, next }) {
     url,
     image: reciter.image_url,
     type: 'profile',
-    jsonLd: {
-      '@context': 'https://schema.org',
-      '@type': 'Person',
-      name,
-      url,
-      ...(reciter.image_url && { image: reciter.image_url }),
-    },
+    ...(hasAlbumFilter && { robots: 'noindex, follow' }),
+    jsonLd: [
+      {
+        '@context': 'https://schema.org',
+        '@type': 'Person',
+        name,
+        url,
+        ...(reciter.image_url && { image: reciter.image_url }),
+      },
+      {
+        '@context': 'https://schema.org',
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: SITE_NAME, item: SITE_URL },
+          { '@type': 'ListItem', position: 2, name: 'الرواديد', item: `${SITE_URL}/explore?type=reciters` },
+          { '@type': 'ListItem', position: 3, name, item: url },
+        ],
+      },
+    ],
     content: reciterContent({ name, about: description, tracks }),
   });
 }

@@ -4,7 +4,7 @@
 // categories, and the listener's own recent tracks. Every card is a real link
 // (search engines follow it) and covers are asked for at the size they show.
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   BookOpen, ChevronLeft, ChevronRight, Droplets, Feather, HandHeart, Landmark, Mic, Music, Pause, Play, Shapes, Sparkles,
@@ -120,8 +120,10 @@ export function ReciterCard({ item, onHoverCover }: { item: DbReciter; onHoverCo
   );
 }
 
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
 /** A titled row that scrolls sideways, with buttons for those without a trackpad. */
-export function Shelf({ title, subtitle, href, action, wide = false, tiles = false, outlined = false, children }: {
+export function Shelf({ title, subtitle, href, action, wide = false, tiles = false, outlined = false, resetKey, children }: {
   title: string;
   subtitle?: string;
   href?: string;
@@ -133,27 +135,65 @@ export function Shelf({ title, subtitle, href, action, wide = false, tiles = fal
   tiles?: boolean;
   /** Its cards draw a ring outside themselves (the chosen release): room kept for it */
   outlined?: boolean;
+  /** Identity of the first card: when live data prepends a newer first card before the user scrolls, keep the shelf at its RTL start (scrollLeft = 0) */
+  resetKey?: string;
   children: React.ReactNode;
 }) {
   const row = useRef<HTMLDivElement>(null);
+  const userScrolledRef = useRef(false);
+  const movedRef = useRef(false);
   const [edges, setEdges] = useState({ back: false, forward: false });
 
   // In right-to-left pages scrollLeft starts at 0 and goes negative towards the end
-  const measure = () => {
+  const measure = useCallback(() => {
     const el = row.current;
     if (!el) return;
     const travelled = Math.abs(el.scrollLeft);
     setEdges({ back: travelled > 2, forward: travelled + el.clientWidth < el.scrollWidth - 2 });
-  };
+  }, []);
+
+  const handleScroll = useCallback(() => {
+    const el = row.current;
+    if (!el) return;
+    const travelled = Math.abs(el.scrollLeft);
+    if (travelled > 2) {
+      movedRef.current = true;
+    } else if (movedRef.current) {
+      movedRef.current = false;
+      userScrolledRef.current = false;
+    }
+    measure();
+  }, [measure]);
+
+  const markUserScrolled = useCallback(() => {
+    userScrolledRef.current = true;
+  }, []);
+
   useEffect(() => {
     measure();
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
-  }, [children]);
+  }, [children, measure]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (resetKey === undefined || userScrolledRef.current) return;
+    const el = row.current;
+    if (!el) return;
+    el.scrollLeft = 0;
+    measure();
+    const raf = window.requestAnimationFrame(() => {
+      if (userScrolledRef.current || !row.current) return;
+      row.current.scrollLeft = 0;
+      measure();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [resetKey, measure]);
 
   const scroll = (direction: 1 | -1) => {
     const el = row.current;
-    if (el) el.scrollBy({ left: -direction * el.clientWidth * 0.8, behavior: 'smooth' });
+    if (!el) return;
+    userScrolledRef.current = true;
+    el.scrollBy({ left: -direction * el.clientWidth * 0.8, behavior: 'smooth' });
   };
 
   return (
@@ -176,7 +216,16 @@ export function Shelf({ title, subtitle, href, action, wide = false, tiles = fal
           </button>
         </div>
       </header>
-      <div className={`home-row${wide ? ' home-row--wide' : ''}${tiles ? ' home-row--tiles' : ''}${outlined ? ' home-row--outlined' : ''}`} ref={row} onScroll={measure}>{children}</div>
+      <div
+        className={`home-row${wide ? ' home-row--wide' : ''}${tiles ? ' home-row--tiles' : ''}${outlined ? ' home-row--outlined' : ''}${edges.back ? ' has-back' : ''}${edges.forward ? ' has-forward' : ''}`}
+        ref={row}
+        onScroll={handleScroll}
+        onWheel={markUserScrolled}
+        onTouchMove={markUserScrolled}
+        onPointerDown={markUserScrolled}
+      >
+        {children}
+      </div>
     </section>
   );
 }
@@ -218,7 +267,7 @@ export function CategoryTiles() {
       {tiles.map(c => {
         const Icon = CATEGORY_ICONS[c.id] ?? Shapes;
         return (
-          <Link key={c.id} href={`/category/${c.id}`} prefetch={false} className="home-category" style={{ '--tile': c.color } as React.CSSProperties}>
+          <Link key={c.id} href={`/category/${c.id}`} prefetch={false} className="home-category">
             <span className="home-category-icon" aria-hidden="true"><Icon size={26} /></span>
             <span className="home-category-name">{c.title}</span>
           </Link>

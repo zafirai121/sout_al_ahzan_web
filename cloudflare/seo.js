@@ -37,7 +37,7 @@ export function isValidId(id) {
 // drawn it ([data-seo-slot]). Search engines read the page from there; the
 // script then draws the page over it (that part is drawn in the browser only:
 // React replaces it, it does not try to match it).
-export function withSeo(response, { title, description, url, image, type, jsonLd, content, status }) {
+export function withSeo(response, { title, description, url, image, type, jsonLd, content, status, robots }) {
   const meta = (attr, key, value) => `<meta ${attr}="${key}" content="${escapeHtml(value)}">`;
 
   // The page comes with no title of its own (src/app/track/page.tsx): its title is this one
@@ -45,6 +45,7 @@ export function withSeo(response, { title, description, url, image, type, jsonLd
     `<title>${escapeHtml(title)}</title>` +
     meta('name', 'description', description) +
     `<link rel="canonical" href="${escapeHtml(url)}">` +
+    (robots ? meta('name', 'robots', robots) : '') +
     meta('property', 'og:title', title) +
     meta('property', 'og:description', description) +
     meta('property', 'og:url', url) +
@@ -65,9 +66,13 @@ export function withSeo(response, { title, description, url, image, type, jsonLd
   let rewriter = new HTMLRewriter()
     .on('title', remove)
     .on('meta[name="description"]', remove)
+    .on('link[rel="canonical"]', remove)
     .on('meta[property^="og:"]', remove)
-    .on('meta[name^="twitter:"]', remove)
-    .on('head', { element(el) { el.append(extra, { html: true }); } });
+    .on('meta[name^="twitter:"]', remove);
+  if (robots) {
+    rewriter = rewriter.on('meta[name="robots"]', remove);
+  }
+  rewriter = rewriter.on('head', { element(el) { el.append(extra, { html: true }); } });
   if (content) {
     rewriter = rewriter.on('[data-seo-slot]', {
       element(el) {
@@ -77,17 +82,35 @@ export function withSeo(response, { title, description, url, image, type, jsonLd
     });
   }
   const transformed = rewriter.transform(response);
+  if (!status && !robots) return transformed;
+  const headers = new Headers(transformed.headers);
+  if (robots) headers.set('X-Robots-Tag', robots);
   // A page for an id that is not (or no longer) in the library says so
-  return status ? new Response(transformed.body, { status, headers: transformed.headers }) : transformed;
+  return new Response(transformed.body, { status: status || transformed.status, headers });
 }
 
 // The library's category values, as the apps name them
 const CATEGORY_NAMES = {
   hussainiya_poems: 'قصائد حسينية', latmiya: 'لطميات', nazla: 'لطميات', shoor: 'شور', dua: 'أدعية ومناجاة', adhkar: 'أدعية ومناجاة',
-  muwalid: 'مواليد', naei: 'نعي', quran: 'القرآن الكريم', ziyarat: 'زيارات', nasheed: 'أناشيد', anasheed: 'أناشيد',
+  muwalid: 'مواليد', naei: 'نعي', quran: 'القرآن الكريم', ziyarat: 'زيارات', nasheed: 'أناشيد إسلامية', anasheed: 'أناشيد إسلامية',
   variety: 'منوعات', lectures: 'محاضرات',
 };
 export const categoryName = (value) => (value ? CATEGORY_NAMES[value] || (/[\u0600-\u06FF]/.test(value) ? value : '') : '');
+
+// Maps stored category values (English codes or Arabic labels) to canonical /category/<slug> routes
+const CATEGORY_SLUGS = {
+  hussainiya_poems: 'hussainiya_poems', 'قصائد حسينية': 'hussainiya_poems', 'لطميات وقصائد': 'hussainiya_poems',
+  'لطمية': 'hussainiya_poems', 'لطميات': 'hussainiya_poems', latmiya: 'hussainiya_poems', nazla: 'hussainiya_poems', shoor: 'hussainiya_poems', 'شور': 'hussainiya_poems',
+  muwalid: 'muwalid', 'مواليد': 'muwalid',
+  naei: 'naei', 'نعي': 'naei',
+  dua: 'dua', 'أدعية ومناجاة': 'dua', 'أدعية': 'dua', adhkar: 'dua',
+  quran: 'quran', 'قرآن': 'quran', 'القرآن الكريم': 'quran',
+  ziyarat: 'ziyarat', 'زيارات': 'ziyarat',
+  lectures: 'lectures', 'محاضرات': 'lectures',
+  variety: 'variety', 'منوعات': 'variety',
+  nasheed: 'nasheed', anasheed: 'nasheed', 'أناشيد': 'nasheed', 'أناشيد إسلامية': 'nasheed',
+};
+export const categorySlug = (value) => (typeof value === 'string' ? CATEGORY_SLUGS[value.trim().toLowerCase()] || CATEGORY_SLUGS[value.trim()] || '' : '');
 
 // A list of tracks as links to their pages
 export const trackLinks = (tracks) =>

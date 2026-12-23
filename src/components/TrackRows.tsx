@@ -31,12 +31,14 @@ export default function TrackRows({ rows, queue, asideTitle }: { rows: TrackRow[
     else if (track.audioUrl) playQueue(queue, Math.max(0, queue.findIndex(t => t.id == track.id)));
   };
 
+  const hasAside = rows.some(r => r.aside !== null && r.aside !== undefined && r.aside !== '');
+
   return (
     <>
-      <div className="track-rows-head" aria-hidden="true">
+      <div className={`track-rows-head${hasAside ? '' : ' is-no-aside'}`} aria-hidden="true">
         <span>#</span>
         <span className="track-rows-head-title">العنوان</span>
-        <span>{asideTitle}</span>
+        {hasAside ? <span>{asideTitle}</span> : null}
         <span className="track-row-time"><Clock3 size={16} /></span>
         <span />
       </div>
@@ -47,7 +49,7 @@ export default function TrackRows({ rows, queue, asideTitle }: { rows: TrackRow[
           return (
             <li
               key={track.id}
-              className={`track-row${current ? ' is-current' : ''}`}
+              className={`track-row${current ? ' is-current' : ''}${hasAside ? '' : ' is-no-aside'}`}
               onClick={ev => { if (!(ev.target as HTMLElement).closest('a, button, select')) play(track); }}
             >
               <button
@@ -71,7 +73,7 @@ export default function TrackRows({ rows, queue, asideTitle }: { rows: TrackRow[
                 <Link href={`/track?id=${track.id}`} prefetch={false} className="track-row-title">{track.title}</Link>
                 <span className="track-row-sub">{sub}</span>
               </span>
-              <span className="track-row-aside">{aside}</span>
+              {hasAside ? <span className="track-row-aside">{aside}</span> : null}
               <span className="track-row-time">{formatDuration(track.duration)}</span>
               <TrackContextMenu track={track} extra={menu} />
             </li>

@@ -6,26 +6,81 @@
   position: relative;
   height: 80px;
   display: grid;
-  grid-template-columns: minmax(200px, 1fr) minmax(0, 1.6fr) minmax(200px, 1fr);
+  grid-template-columns: minmax(180px, 1fr) minmax(0, 1.55fr) minmax(210px, 1fr);
   align-items: center;
-  gap: 16px;
-  padding: 0 8px;
+  gap: 14px;
+  padding: 0 12px;
   color: var(--text-base);
   user-select: none;
   border-radius: var(--radius-md);
-  transition: background 0.6s ease;
+  background: rgba(24, 24, 26, 0.82);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid var(--border-subtle);
+  transition: background 0.6s ease, border-color 0.3s ease;
 }
 .player--tinted {
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--hero-accent, transparent) 24%, transparent) 0%,
-    color-mix(in srgb, var(--hero-main, transparent) 30%, transparent) 100%
-  );
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--hero-accent, transparent) 24%, transparent) 0%,
+      color-mix(in srgb, var(--hero-main, transparent) 30%, transparent) 100%
+    ),
+    rgba(24, 24, 26, 0.84);
 }
 .player--empty {
   display: flex;
   justify-content: center;
   font-size: var(--text-md);
+}
+.player-empty-inner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-width: 0;
+}
+.player-empty-icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-subdued);
+}
+.player-empty-text {
+  color: var(--text-subdued);
+  font-size: var(--text-md);
+  white-space: nowrap;
+}
+.player-empty-cta {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  background: var(--primary-tint);
+  border: 1px solid var(--primary-tint-strong);
+  color: var(--primary);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  white-space: nowrap;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.14s ease;
+}
+.player-empty-cta:hover:not(:disabled) {
+  background: var(--gold-gradient);
+  border-color: transparent;
+  color: var(--on-primary);
+  transform: scale(1.02);
+}
+.player-empty-cta:disabled {
+  opacity: 0.7;
+  cursor: default;
 }
 
 /* ---------- What is playing ---------- */
@@ -81,8 +136,9 @@
 
 .player-btn {
   position: relative;
-  width: 32px;
-  height: 32px;
+  flex: none;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
@@ -171,9 +227,26 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 140px;
+  width: 136px;
+  flex-shrink: 0;
 }
 .player-level { flex: 1; }
+
+@media (max-width: 1100px) and (min-width: 901px) {
+  .player {
+    grid-template-columns: minmax(170px, 0.9fr) minmax(0, 1.4fr) minmax(256px, 1fr);
+    gap: 10px;
+  }
+  .player-controls {
+    gap: 12px;
+  }
+  .player-extras {
+    gap: 4px;
+  }
+  .player-volume {
+    width: 100px;
+  }
+}
 
 /* ---------- Sliders ---------- */
 .player-range {
@@ -188,11 +261,16 @@
 }
 .player-range::-webkit-slider-runnable-track {
   height: 4px;
-  border-radius: 2px;
+  border-radius: 999px;
   /* The played part in the gold gradient (sized to it), the rest in the track's grey */
   background:
     linear-gradient(to right, transparent var(--fill), var(--track) var(--fill)),
     var(--gold-gradient) 0 0 / var(--fill) 100% no-repeat;
+  transition: height 0.14s ease;
+}
+.player-range:hover::-webkit-slider-runnable-track,
+.player-range:active::-webkit-slider-runnable-track {
+  height: 6px;
 }
 .player-range::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -203,18 +281,37 @@
   background: var(--text-bright);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
   opacity: 0;
-  transition: opacity 0.15s ease;
+  transition: opacity 0.15s ease, transform 0.14s ease, box-shadow 0.15s ease, margin-top 0.14s ease;
 }
-.player-range::-moz-range-track { height: 4px; border-radius: 2px; background: var(--track); }
-.player-range::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--gold-gradient); }
+.player-range:hover::-webkit-slider-thumb {
+  margin-top: -3px;
+}
+.player-range:active::-webkit-slider-thumb,
+.player-range:focus-visible::-webkit-slider-thumb {
+  margin-top: -3px;
+  transform: scale(1.15);
+  box-shadow: 0 0 0 4px rgba(222, 190, 79, 0.26), 0 2px 6px rgba(0, 0, 0, 0.55);
+}
+.player-range::-moz-range-track { height: 4px; border-radius: 999px; background: var(--track); transition: height 0.14s ease; }
+.player-range::-moz-range-progress { height: 4px; border-radius: 999px; background: var(--gold-gradient); transition: height 0.14s ease; }
+.player-range:hover::-moz-range-track,
+.player-range:hover::-moz-range-progress,
+.player-range:active::-moz-range-track,
+.player-range:active::-moz-range-progress { height: 6px; }
 .player-range::-moz-range-thumb {
   width: 12px;
   height: 12px;
   border: 0;
   border-radius: 50%;
   background: var(--text-bright);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
   opacity: 0;
-  transition: opacity 0.15s ease;
+  transition: opacity 0.15s ease, transform 0.14s ease, box-shadow 0.15s ease;
+}
+.player-range:active::-moz-range-thumb,
+.player-range:focus-visible::-moz-range-thumb {
+  transform: scale(1.15);
+  box-shadow: 0 0 0 4px rgba(222, 190, 79, 0.26), 0 2px 6px rgba(0, 0, 0, 0.55);
 }
 .player-range:hover::-webkit-slider-thumb,
 .player-range:active::-webkit-slider-thumb,
@@ -222,6 +319,34 @@
 .player-range:hover::-moz-range-thumb,
 .player-range:active::-moz-range-thumb,
 .player-range:focus-visible::-moz-range-thumb { opacity: 1; }
+
+/* Touch devices (including phone desktop-mode ~980px): keep seek thumb visible & easy to grab */
+@media (hover: none), (pointer: coarse) {
+  .player-btn {
+    min-width: 36px;
+    min-height: 36px;
+  }
+  .player-range {
+    height: 28px;
+    touch-action: none;
+  }
+  .player-range::-webkit-slider-runnable-track,
+  .player-range::-moz-range-track,
+  .player-range::-moz-range-progress {
+    height: 5px;
+  }
+  .player-range::-webkit-slider-thumb {
+    opacity: 1;
+    width: 14px;
+    height: 14px;
+    margin-top: -4.5px;
+  }
+  .player-range::-moz-range-thumb {
+    opacity: 1;
+    width: 14px;
+    height: 14px;
+  }
+}
 
 /* ---------- Focus and motion ---------- */
 .player a:focus-visible,
@@ -238,5 +363,7 @@
   .player-spin,
   .player-play.is-buffering::before { animation-duration: 3s; }
   .player-play,
-  .player-play:hover { transition: none; transform: none; }
+  .player-play:hover,
+  .player-empty-cta,
+  .player-empty-cta:hover { transition: none; transform: none; }
 }
