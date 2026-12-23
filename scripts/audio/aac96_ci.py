@@ -5,7 +5,12 @@ written into the bucket and given to the tracks through /api/admin/audio
 
     plan     which tracks to convert (the bucket's own sizes and ETags, the
              library's lengths): those already at 160 kbps or less are left,
-             those converted already are ready to swap; changes nothing
+             those converted already are ready to swap; changes nothing.
+             The states are read 100 tracks a call, 4 calls at once at most,
+             the most listened first, with a line every 10 calls. --mode plan
+             reads the whole library and says how many tracks are left to
+             convert and their size; for a batch (convert, convert-swap, swap)
+             it stops once the batch is full
     convert  this runner's share of the plan: each MP3 downloaded, converted
              (aac96.py: AAC-LC 96 kbps, 64 when mono, no picture, no chapters,
              index first) and checked, streamed to the bucket beside its MP3
@@ -22,6 +27,8 @@ and outcomes: no title, no address, no answer of the site beyond its short error
 from __future__ import annotations
 
 import argparse
+import collections
+import concurrent.futures
 import hashlib
 import json
 import math
@@ -44,6 +51,10 @@ DEFAULT_COUNT = 50
 MAX_JOBS = 6
 DEFAULT_JOBS = 4
 STATE_IDS = 100  # what the site takes in one call
+STATE_CALLS = 4  # state calls at once, never more: each is a call of its own on Cloudflare
+PROGRESS_EVERY = 10  # a line in the log every 10 state calls
+AAC_KBPS = 96  # for the size the copies would have (mono ones are made at 64: less)
+MODES = ("plan", "convert", "convert-swap", "swap")
 SWAP_IDS = 20
 TOKEN_AGE = 4 * 60  # seconds a token is used before another is asked for
 TIMEOUT = 120
@@ -67,8 +78,13 @@ class Site:
         self.wait = wait
         self._token = ""
         self._token_at = 0.0
+        self._lock = threading.Lock()  # the state calls run side by side: one token asked for at a time
 
     def token(self) -> str:
+        with self._lock:
+            return self._fresh_token()
+
+    def _fresh_token(self) -> str:
         if self._token and time.time() - self._token_at < TOKEN_AGE:
             return self._token
         url, auth = self.env.get("ACTIONS_ID_TOKEN_REQUEST_URL"), self.env.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
@@ -224,14 +240,66 @@ def make_plan(states: list[dict], library: dict, count: int) -> dict:
     order = lambda e: (-e["listens"], e["id"])  # noqa: E731
     todo.sort(key=order)
     ready.sort(key=order)
-    return {"todo": todo[:count], "ready": ready[:count], "counts": counts, "more": max(0, len(todo) - count)}
+    timed = [e for e in todo if e["seconds"] > 0]
+    left = {
+        "tracks": len(todo),
+        "bytes": sum(e["size"] for e in todo),
+        # what they would be as AAC 96, from the lengths the library has (those without one are not in it)
+        "aac_bytes": round(sum(e["seconds"] for e in timed) * AAC_KBPS * 1000 / 8),
+        "timed": len(timed),
+    }
+    return {"todo": todo[:count], "ready": ready[:count], "counts": counts, "more": max(0, len(todo) - count), "left": left}
 
 
-def states_of(site: Site, ids: list[int]) -> list[dict]:
-    out = []
-    for i in range(0, len(ids), STATE_IDS):
-        out.extend(site.post({"action": "state", "ids": ids[i:i + STATE_IDS]})["tracks"])
-    return out
+def ordered(ids: list[int], library: dict) -> list[int]:
+    """The ids the most listened first (then by id): the order a batch takes them in."""
+    return sorted(ids, key=lambda i: (-aac96.listens(library.get(str(i), {})), i))
+
+
+def enough_for(mode: str, library: dict, count: int):
+    """
+    When a batch's scan can stop: [count] tracks to convert found (convert,
+    convert-swap) or [count] ready to swap (swap). None for plan: the whole library.
+    """
+    if mode == "plan":
+        return None
+    want = "ready" if mode == "swap" else "todo"
+    return lambda states: len(make_plan(states, library, count)[want]) >= count
+
+
+def states_of(site: Site, ids: list[int], enough=None, calls: int = STATE_CALLS, say=log) -> tuple[list[dict], bool]:
+    """
+    The tracks' states, 100 a call and [calls] calls at once (STATE_CALLS at
+    most), kept in the order of [ids], with a line every PROGRESS_EVERY calls.
+    A call starts only when one of the [calls] before it is read, so never more
+    than [calls] are under way. [enough](the states so far) True stops the scan
+    there: the calls after it not started, those under way ([calls] - 1 at
+    most) waited for and left out. (states, whether every id was read)
+    """
+    pages = [ids[i:i + STATE_IDS] for i in range(0, len(ids), STATE_IDS)]
+    out: list[dict] = []
+    if not pages:
+        return out, True
+    width = max(1, min(calls, STATE_CALLS))
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=width)
+    read = lambda page: site.post({"action": "state", "ids": page})["tracks"]  # noqa: E731
+    try:
+        under_way = collections.deque(pool.submit(read, page) for page in pages[:width])
+        started, n = len(under_way), 0
+        while under_way:
+            out.extend(under_way.popleft().result())
+            n += 1
+            if n % PROGRESS_EVERY == 0 or n == len(pages):
+                say(f"state: {n}/{len(pages)} calls, {len(out)} tracks")
+            if enough and n < len(pages) and enough(out):
+                say(f"state: the batch is full after {n}/{len(pages)} calls ({len(out)} of {len(ids)} tracks read); the rest not read")
+                return out, False
+            if started < len(pages):
+                under_way.append(pool.submit(read, pages[started]))
+                started += 1
+        return out, True
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
 
 
 def shards_for(plan: dict, jobs: int) -> list[int]:
@@ -438,6 +506,7 @@ def main(argv: list[str] | None = None, site: Site | None = None, library_tracks
     p.add_argument("--count", default=str(DEFAULT_COUNT))
     p.add_argument("--jobs", default=str(DEFAULT_JOBS))
     p.add_argument("--out", default="plan.json")
+    p.add_argument("--mode", default="plan", choices=MODES, help="plan: the whole library; a batch stops once full")
     c = sub.add_parser("convert")
     c.add_argument("--plan", default="plan.json")
     c.add_argument("--shard", type=int, default=0)
@@ -460,20 +529,34 @@ def main(argv: list[str] | None = None, site: Site | None = None, library_tracks
         library = {str(t["id"]): t for t in tracks if t.get("id") is not None}
         if not ids:
             ids = [int(t["id"]) for t in tracks if aac96.convertible(t) and str(t["id"]).isdigit()]
-        plan = make_plan(states_of(site, ids), library, count)
-        plan.update(count=count, jobs=jobs, at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+        ids = ordered(ids, library)
+        log(f"mode {args.mode}: {len(ids)} tracks to look at, {math.ceil(len(ids) / STATE_IDS)} state calls, {STATE_CALLS} at once")
+        states, complete = states_of(site, ids, enough_for(args.mode, library, count))
+        plan = make_plan(states, library, count)
+        plan.update(count=count, jobs=jobs, mode=args.mode, looked_at=len(states), candidates=len(ids), complete=complete,
+                    at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
         with open(args.out, "w", encoding="utf-8") as f:
             json.dump(plan, f, ensure_ascii=False)
         size = sum(e["size"] for e in plan["todo"])
-        log(f"tracks looked at: {len(ids)} | " + " | ".join(f"{k}: {v}" for k, v in sorted(plan["counts"].items())))
-        log(f"this run: convert {len(plan['todo'])} ({size / 1e9:.2f} GB of MP3), swap ready {len(plan['ready'])}, left for later {plan['more']}")
+        left = plan["left"]
+        log(f"tracks looked at: {len(states)} of {len(ids)} | " + " | ".join(f"{k}: {v}" for k, v in sorted(plan["counts"].items())))
+        if complete:
+            totals = (f"left to convert in all: {left['tracks']} tracks, {left['bytes'] / 1e9:.2f} GB of MP3; "
+                      f"as AAC {AAC_KBPS} about {left['aac_bytes'] / 1e9:.2f} GB (from the lengths of {left['timed']} of them)")
+            more = str(plan["more"])
+        else:
+            totals = "left to convert in all: not counted (the scan stopped once the batch was full)"
+            more = "not counted"
+        log(totals)
+        log(f"this run: convert {len(plan['todo'])} ({size / 1e9:.2f} GB of MP3), swap ready {len(plan['ready'])}, left for later {more}")
         shards = shards_for(plan, jobs)
         write_output("shards", json.dumps(shards))
         write_output("runners", str(len(shards)))
         write_output("todo", str(len(plan["todo"])))
         write_output("ready", str(len(plan["ready"])))
-        write_summary(f"### AAC 96 plan\n\nConvert {len(plan['todo'])} ({size / 1e9:.2f} GB), ready to swap {len(plan['ready'])}, "
-                      f"left for later {plan['more']}, on {len(shards)} runners.\n\n"
+        write_summary(f"### AAC 96 plan ({args.mode})\n\n{totals}.\n\nThis run: convert {len(plan['todo'])} ({size / 1e9:.2f} GB), "
+                      f"ready to swap {len(plan['ready'])}, left for later {more}, on {len(shards)} runners.\n\n"
+                      f"Tracks looked at: {len(states)} of {len(ids)}.\n\n"
                       + "\n".join(f"- {k}: {v}" for k, v in sorted(plan["counts"].items())))
         return 0
 

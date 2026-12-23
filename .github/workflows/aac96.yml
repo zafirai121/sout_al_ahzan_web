@@ -45,7 +45,8 @@ jobs:
   plan:
     if: inputs.mode != 'unswap'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # plan reads the whole library (about 150 state calls, 4 at once); a batch stops once full
+    timeout-minutes: 60
     permissions:
       contents: read
       id-token: write
@@ -61,10 +62,11 @@ jobs:
       - name: Plan
         id: plan
         env:
+          MODE: ${{ inputs.mode }}
           IDS: ${{ inputs.ids }}
           COUNT: ${{ inputs.count }}
           JOBS: ${{ inputs.jobs }}
-        run: python3 scripts/audio/aac96_ci.py plan --ids "$IDS" --count "$COUNT" --jobs "$JOBS" --out plan.json
+        run: python3 scripts/audio/aac96_ci.py plan --mode "$MODE" --ids "$IDS" --count "$COUNT" --jobs "$JOBS" --out plan.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: plan

@@ -91,6 +91,8 @@ class Pure(unittest.TestCase):
         self.assertEqual(plan["more"], 1)
         self.assertEqual([e["id"] for e in plan["ready"]], [4])
         self.assertEqual(plan["counts"], {"todo": 3, "ready": 1, "low": 1})
+        # What is left to convert in all, whatever the count: each MP3 once, its size and its AAC 96 size
+        self.assertEqual(plan["left"], {"tracks": 2, "bytes": 2 * 300 * 320 * 125, "aac_bytes": 2 * 300 * 96 * 125, "timed": 2})
         plan = ci.make_plan(states, library, count=10)
         self.assertEqual([e["id"] for e in plan["todo"]], [2, 1])
         self.assertEqual(ci.shards_for(plan, 4), [0, 1])
@@ -106,6 +108,153 @@ class Pure(unittest.TestCase):
         ])
         self.assertIn("| done | 1 |", text)
         self.assertIn("saved 70%", text)
+
+
+# ------------------------------------------------------- reading the states
+
+BIG = 300 * 320 * 125  # an MP3 of 5 minutes at 320 kbps
+
+
+class FakeStates:
+    """The site's "state" calls, answered here: how many at once, and which."""
+
+    def __init__(self, kind=lambda i: "todo", pause=0.02):
+        self.kind, self.pause = kind, pause
+        self.calls, self.now, self.most = [], 0, 0
+        self.lock = threading.Lock()
+
+    def post(self, body):
+        assert body["action"] == "state" and 1 <= len(body["ids"]) <= ci.STATE_IDS
+        with self.lock:
+            self.calls.append(body["ids"])
+            self.now += 1
+            self.most = max(self.most, self.now)
+        import time
+        time.sleep(self.pause)
+        with self.lock:
+            self.now -= 1
+        out = []
+        for i in body["ids"]:
+            key = f"r/{i}.mp3"
+            k = self.kind(i)
+            mp3 = {"key": key, "size": BIG if k != "low" else 300 * 96 * 125, "etag": "e"}
+            copy = {"ours": True, "sourceEtag": "e"} if k == "ready" else None
+            out.append(state(i, OWN + key, mp3, copy))
+        return {"tracks": out}
+
+
+def library_of(n):
+    """n tracks of ours, 5 minutes each, listened to in no simple order."""
+    return [{"id": i, "file_url": f"{OWN}r/{i}.mp3", "duration": "5:00", "listen_count": str((i * 7919) % 10007)} for i in range(1, n + 1)]
+
+
+class Scan(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.out = os.path.join(self.tmp, "plan.json")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def plan(self, site, library, *args):
+        lines = []
+        with unittest.mock.patch.object(ci, "log", lambda *p: lines.append(" ".join(map(str, p)))), \
+                unittest.mock.patch.dict(os.environ, {"GITHUB_OUTPUT": "", "GITHUB_STEP_SUMMARY": ""}):
+            ci.main(["plan", "--out", self.out, *args], site=site, library_tracks=lambda: library)
+        with open(self.out, encoding="utf-8") as f:
+            return json.load(f), lines
+
+    def test_four_calls_at_once_at_most_in_order_with_a_line_every_ten(self):
+        self.assertEqual((ci.STATE_CALLS, ci.PROGRESS_EVERY, ci.STATE_IDS), (4, 10, 100))
+        site = FakeStates()
+        ids = list(range(1, 2501))
+        lines = []
+        states, complete = ci.states_of(site, ids, calls=50, say=lines.append)  # asked for 50: still 4
+        self.assertTrue(complete)
+        self.assertEqual(site.most, 4)
+        self.assertEqual(len(site.calls), 25)
+        self.assertEqual([s["id"] for s in states], ids)  # in the order asked, whatever came back first
+        self.assertEqual(lines, ["state: 10/25 calls, 1000 tracks", "state: 20/25 calls, 2000 tracks", "state: 25/25 calls, 2500 tracks"])
+        self.assertEqual(ci.states_of(site, []), ([], True))
+
+    def test_the_lines_are_flushed_as_they_are_printed(self):
+        with unittest.mock.patch("builtins.print") as printed:
+            ci.states_of(FakeStates(pause=0), list(range(1, 1001)))
+        self.assertTrue(printed.call_args_list)
+        for call in printed.call_args_list:
+            self.assertIs(call.kwargs.get("flush"), True)
+
+    def test_a_failed_call_stops_the_scan(self):
+        class Broken(FakeStates):
+            def post(self, body):
+                if body["ids"][0] > 500:
+                    raise RuntimeError("state: 503 x")
+                return super().post(body)
+        site = Broken(pause=0.01)
+        with self.assertRaises(RuntimeError):
+            ci.states_of(site, list(range(1, 3001)), say=lambda *_: None)
+        self.assertLess(len(site.calls), 30)
+
+    def test_plan_reads_the_whole_library_and_says_what_is_left_in_all(self):
+        library = library_of(2000)
+        site = FakeStates(kind=lambda i: "low" if i % 10 == 0 else "todo", pause=0)
+        plan, lines = self.plan(site, library, "--mode", "plan", "--count", "50")
+        self.assertEqual(len(site.calls), 20)
+        self.assertTrue(plan["complete"])
+        self.assertEqual((plan["looked_at"], plan["candidates"]), (2000, 2000))
+        self.assertEqual(plan["counts"], {"todo": 1800, "low": 200})
+        self.assertEqual(plan["left"]["tracks"], 1800)
+        self.assertEqual(plan["left"]["bytes"], 1800 * BIG)
+        self.assertEqual(len(plan["todo"]), 50)
+        self.assertEqual(plan["more"], 1750)
+        self.assertIn(f"left to convert in all: 1800 tracks, {1800 * BIG / 1e9:.2f} GB of MP3; as AAC 96 about "
+                      f"{1800 * 300 * 96 * 125 / 1e9:.2f} GB (from the lengths of 1800 of them)", lines)
+        self.assertIn(f"this run: convert 50 ({50 * BIG / 1e9:.2f} GB of MP3), swap ready 0, left for later 1750", lines)
+
+    def test_a_batch_stops_once_full_and_takes_the_most_listened_of_all(self):
+        library = library_of(2000)
+        everything, _ = self.plan(FakeStates(pause=0), library, "--mode", "plan", "--count", "50")
+        for mode in ("convert", "convert-swap"):
+            site = FakeStates()
+            plan, lines = self.plan(site, library, "--mode", mode, "--count", "50")
+            # One call of 100 holds the 50: it and the 3 started with it, no more
+            self.assertLessEqual(len(site.calls), 1 + ci.STATE_CALLS - 1, mode)
+            self.assertFalse(plan["complete"])
+            self.assertEqual([e["id"] for e in plan["todo"]], [e["id"] for e in everything["todo"]], mode)
+            self.assertIn("left to convert in all: not counted (the scan stopped once the batch was full)", lines)
+            self.assertTrue(any(line.startswith("this run: convert 50 ") and line.endswith("left for later not counted") for line in lines))
+        # A batch of 250 needs 3 calls: then it stops
+        site = FakeStates()
+        plan, _ = self.plan(site, library, "--mode", "convert", "--count", "250")
+        self.assertLessEqual(len(site.calls), 3 + ci.STATE_CALLS - 1)
+        self.assertEqual(len(plan["todo"]), 250)
+
+    def test_a_batch_counts_only_what_it_takes(self):
+        # The 300 most listened are at 160 kbps or less: the batch reads on past them
+        library = library_of(2000)
+        order = ci.ordered([t["id"] for t in library], {str(t["id"]): t for t in library})
+        low = set(order[:300])
+        site = FakeStates(kind=lambda i: "low" if i in low else "todo")
+        plan, _ = self.plan(site, library, "--mode", "convert", "--count", "50")
+        self.assertEqual(len(plan["todo"]), 50)
+        self.assertTrue({e["id"] for e in plan["todo"]}.isdisjoint(low))
+        self.assertLessEqual(len(site.calls), 4 + ci.STATE_CALLS - 1)
+        # swap: it reads on until it has [count] ready to swap
+        ready = set(order[1000:1010])
+        site = FakeStates(kind=lambda i: "ready" if i in ready else "todo")
+        plan, _ = self.plan(site, library, "--mode", "swap", "--count", "10")
+        self.assertEqual(sorted(e["id"] for e in plan["ready"]), sorted(ready))
+        self.assertLessEqual(len(site.calls), 11 + ci.STATE_CALLS - 1)
+        self.assertFalse(plan["complete"])
+        # Not enough anywhere: every call made, and it says so
+        site = FakeStates(kind=lambda i: "todo")
+        plan, _ = self.plan(site, library, "--mode", "swap", "--count", "10")
+        self.assertEqual(len(site.calls), 20)
+        self.assertTrue(plan["complete"])
+
+    def test_the_mode_is_one_of_four(self):
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            ci.main(["plan", "--mode", "unswap"], site=FakeStates())
 
 
 # ----------------------------------------------------------- the fake world
@@ -357,6 +506,13 @@ class Workflow(unittest.TestCase):
         self.assertEqual(inputs["jobs"]["options"], ["1", "2", "3", "4", "5", "6"])
         self.assertEqual(inputs["jobs"]["default"], "4")
         self.assertEqual(inputs["count"]["default"], "50")
+
+    def test_plan_has_an_hour_and_is_told_the_mode(self):
+        plan = self.flow["jobs"]["plan"]
+        self.assertEqual(plan["timeout-minutes"], 60)
+        step = next(s for s in plan["steps"] if s.get("id") == "plan")
+        self.assertEqual(step["env"]["MODE"], "${{ inputs.mode }}")
+        self.assertIn('plan --mode "$MODE" ', step["run"])
 
     def test_least_permissions_and_runners_bounded(self):
         self.assertEqual(self.flow["permissions"], {})
