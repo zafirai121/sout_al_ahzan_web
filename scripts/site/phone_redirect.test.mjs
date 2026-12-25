@@ -75,6 +75,32 @@ test('searchEnginesAndPageCheckersReadThePageItself', () => {
   assert.equal(opened('/track?id=12', `${ANDROID} Google-Read-Aloud`), null);
 });
 
+test('anAppsOwnBrowserIsAPersonAndIsSentOn', () => {
+  const inApps = {
+    'Instagram, Android': 'Mozilla/5.0 (Linux; Android 14; Pixel 7 Build/AP2A.240805.005; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.39 Mobile Safari/537.36 Instagram 357.0.0.25.101 Android (34/14; 420dpi; 1080x2400; Google/google; Pixel 7; panther; panther; ar_AR; 650000000)',
+    'Instagram, iPhone': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 357.0.0.25.101 (iPhone15,2; iOS 17_5; ar_AR; ar; scale=3.00; 1179x2556; 650000000)',
+    'Facebook, Android': 'Mozilla/5.0 (Linux; Android 14; Pixel 7 Build/AP2A.240805.005; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.39 Mobile Safari/537.36 [FB_IAB/FB4A;FBAV/489.0.0.36.109;]',
+    'Facebook, iPhone': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/FBIOS;FBAV/489.0.0.37.103;FBDV/iPhone15,2;FBMD/iPhone;FBSN/iOS;FBSV/17.5;FBLC/ar_AR]',
+    'Telegram, Android': 'Mozilla/5.0 (Linux; Android 14; Pixel 7 Build/AP2A.240805.005; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.39 Mobile Safari/537.36 Telegram-Android/11.5.3 (Google Pixel 7; Android 14; SDK 34; HIGH)',
+  };
+  for (const [app, ua] of Object.entries(inApps)) {
+    assert.equal(opened('/track?id=11710', ua), `${WEB_APP}?track=11710`, app);
+    assert.equal(opened('/', ua), WEB_APP, app);
+  }
+});
+
+test('googlesCrawlersWithoutBotInTheirNamesStay', () => {
+  for (const name of ['Google-InspectionTool', 'GoogleOther', 'AdsBot-Google-Mobile', 'Mediapartners-Google', 'APIs-Google', 'FeedFetcher-Google']) {
+    assert.equal(opened('/track?id=12', `${ANDROID} ${name}`), null, name);
+  }
+});
+
+test('anIdTooLongOrNotANumberIsTheWebAppsHome', () => {
+  assert.equal(opened('/track?id=1234567890123'), WEB_APP);
+  assert.equal(opened('/reciter?id=12a'), WEB_APP);
+  assert.equal(opened('/track?id=999999999999'), `${WEB_APP}?track=999999999999`);
+});
+
 test('aReturnFromGoogleStaysToBeReadHere', () => {
   assert.equal(opened('/#access_token=eyJ.a.b&expires_in=3600&refresh_token=r1&token_type=bearer'), null);
   assert.equal(opened('/#error=access_denied&error_description=Email+link+is+invalid'), null);

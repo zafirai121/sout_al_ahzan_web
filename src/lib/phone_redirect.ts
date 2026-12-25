@@ -6,16 +6,16 @@
 // most of them, so a phone sent on landed on its home page instead.
 //
 // A computer is never sent, however narrow its window, and neither are search
-// engines and page checkers (they read the page itself), nor a return from
-// Google, Facebook or an e-mail link (its session is in this address's #part,
-// read by this page: see lib/auth_return.ts).
+// engines, page checkers and link previews (they read the page itself), nor a
+// return from Google, Facebook or an e-mail link (its session is in this
+// address's #part, read by this page: see lib/auth_return.ts). Who is who is
+// cloudflare/phone.js's, shared with the track's and the reciter's page at the
+// edge, which send a phone on before this script would.
 // (tests: scripts/site/phone_redirect.test.mjs)
+import { BOT, ID, PHONE, WEB_APP } from '../../cloudflare/phone.js';
 
 /** The web app phones are sent to */
-export const WEB_APP = 'https://zafirai121.github.io/sawt-alahzan-app/';
-
-const BOT = /bot|crawl|spider|slurp|Google-InspectionTool|GoogleOther|Mediapartners-Google|APIs-Google|Google-Read-Aloud|Google-Safety|Lighthouse|PageSpeed/i;
-const PHONE = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i;
+export { WEB_APP };
 
 /**
  * The script for the page's <head>, run before anything is drawn. A shared
@@ -32,8 +32,8 @@ export function phoneRedirectScript(authReturn: RegExp): string {
   if (!listening) return;
   var app = ${JSON.stringify(WEB_APP)};
   var q = new URLSearchParams(location.search), id = q.get('id');
-  if (id && /^\\d+$/.test(id) && p === '/track') app += '?track=' + id;
-  else if (id && /^\\d+$/.test(id) && p === '/reciter') app += '?reciter=' + id;
+  if (id && ${ID}.test(id) && p === '/track') app += '?track=' + id;
+  else if (id && ${ID}.test(id) && p === '/reciter') app += '?reciter=' + id;
   else if (p === '/search' && q.get('q')) app += '?q=' + encodeURIComponent(q.get('q'));
   location.replace(app);
 })();`;

@@ -4,6 +4,7 @@
 import { SITE_URL, SITE_NAME, query, isValidId, withSeo, categoryName, categorySlug } from '../cloudflare/seo.js';
 import { arabicDate, isoDuration, trackAbout, trackContent, trackTitle } from '../cloudflare/seo-pages.js';
 import { shownTitle } from '../cloudflare/titles.js';
+import { sendPhoneOn, varyOnUserAgent } from '../cloudflare/phone.js';
 
 const COLUMNS = 'id,title,reciter_name,reciter_id,image_url,category,duration,created_at,lyrics,album,occasion,year,location';
 const AROUND = 5;
@@ -13,7 +14,15 @@ const HOUR = 3600;
 // A track's own row, kept at the edge this long (the page in the browser reads it fresh)
 const TEN_MINUTES = 600;
 
-export async function onRequestGet({ request, next }) {
+// A phone is sent on to the web app at once, before the page asks the database
+// for anything (cloudflare/phone.js: a whole phone browser only; anything in
+// doubt gets the page, whose own script still sends a phone on). Every answer
+// varies with the browser asking, so no cache gives one browser's to another.
+export async function onRequestGet(context) {
+  return sendPhoneOn(context.request, 'track') || varyOnUserAgent(await trackPage(context));
+}
+
+async function trackPage({ request, next }) {
   const id = new URL(request.url).searchParams.get('id');
   // The page and its track side by side: the id is all both need
   const [response, rows] = await Promise.all([

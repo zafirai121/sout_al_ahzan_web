@@ -6,6 +6,7 @@
 import { SITE_URL, SITE_NAME, query, isValidId, withSeo } from '../cloudflare/seo.js';
 import { reciterContent } from '../cloudflare/seo-pages.js';
 import { shownTitle } from '../cloudflare/titles.js';
+import { sendPhoneOn, varyOnUserAgent } from '../cloudflare/phone.js';
 
 const PAGE = 1000; // Supabase's most rows a request
 const HOUR = 3600;
@@ -20,7 +21,15 @@ async function all(path) {
   }
 }
 
-export async function onRequestGet({ request, next }) {
+// A phone is sent on to the web app at once, before the page asks the database
+// for anything (cloudflare/phone.js: a whole phone browser only; anything in
+// doubt gets the page, whose own script still sends a phone on). Every answer
+// varies with the browser asking, so no cache gives one browser's to another.
+export async function onRequestGet(context) {
+  return sendPhoneOn(context.request, 'reciter') || varyOnUserAgent(await reciterPage(context));
+}
+
+async function reciterPage({ request, next }) {
   const reqUrl = new URL(request.url);
   const id = reqUrl.searchParams.get('id');
   const hasAlbumFilter = reqUrl.searchParams.has('album');
