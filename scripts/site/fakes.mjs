@@ -38,7 +38,13 @@ export function fakeBucket() {
         const end = r.length != null ? offset + r.length : bytes.length;
         bytes = bytes.slice(offset, end);
       }
-      return { ...h, body: new Response(bytes).body, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
+      return {
+        ...h,
+        body: new Response(bytes).body,
+        arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+        text: async () => new TextDecoder().decode(bytes),
+        json: async () => JSON.parse(new TextDecoder().decode(bytes)),
+      };
     },
     async put(key, value, options = {}) {
       const bodyIsStream = Boolean(value && typeof value.getReader === 'function');

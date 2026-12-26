@@ -1,15 +1,18 @@
-// POST /api/admin/delete-track  { "id": 123 }
-// Deletes a track row and its uploaded files. Replaces the old Supabase RPC
-// delete_audio_track_admin, whose "secret" was shipped inside the app.
-// Admin only (see cloudflare/server-api.js).
+// POST /api/admin/delete-track  { "id": 123 } — the site's owner (the admin role) only.
+// Deletes a track for good (cloudflare/copies.js, removeTrack): its own details
+// kept in the bucket first (backups/removed-tracks/: the track's, no account's,
+// no likes or playlists), its likes, comments and lyrics waiting for review gone
+// with it, it taken out of the playlists holding it (nothing else in them
+// changed), then its file, its MP3 or AAC pair and its cover with their small
+// copies, each only when no other track, reciter or account points to it.
+// The library's files are made again within minutes (the change mark), and the
+// cached "new releases" cards dropped.
 import { json, getCaller, db } from '../../../cloudflare/server-api.js';
-import { usedElsewhere } from '../../../cloudflare/copies.js';
-import { pairToRemove } from '../../../cloudflare/aac96.js';
-
-const R2_PUBLIC_PREFIX = 'https://soutalahzan.com/';
+import { movePlaylists, removeTrack, trackRecord } from '../../../cloudflare/copies.js';
+import { dropCards } from '../../../cloudflare/new-releases.js';
 
 export async function onRequestPost({ request, env }) {
-  if (!env.SUPABASE_SERVICE_ROLE_KEY) return json({ error: 'server not configured' }, 500);
+  if (!env.SUPABASE_SERVICE_ROLE_KEY || !env.R2) return json({ error: 'server not configured' }, 500);
 
   const caller = await getCaller(request);
   if (!caller) return json({ error: 'not signed in' }, 401);
@@ -19,28 +22,30 @@ export async function onRequestPost({ request, env }) {
   const trackId = Number(id);
   if (!Number.isInteger(trackId) || trackId <= 0) return json({ error: 'invalid id' }, 400);
 
-  const res = await db(env, `audio_library?id=eq.${trackId}&select=id,file_url,image_url`, { method: 'DELETE' });
-  if (!res.ok) return json({ error: 'database delete failed', detail: await res.text() }, 502);
-  const [row] = await res.json();
-  if (!row) return json({ error: 'track not found' }, 404);
-
-  // Remove the uploaded files from R2 (only user uploads, never shared assets)
-  const removed = [];
-  for (const url of [row.file_url, row.image_url]) {
-    if (env.R2 && typeof url === 'string' && url.startsWith(`${R2_PUBLIC_PREFIX}user_uploads/`)) {
-      const key = decodeURIComponent(url.slice(R2_PUBLIC_PREFIX.length));
-      // Its MP3 kept beside its AAC copy, or the copy made of it (cloudflare/aac96.js), unless another
-      // track uses that: found before the file goes (the copy's metadata names its MP3)
-      const pair = await pairToRemove(env.R2, key);
-      await env.R2.delete(key);
-      removed.push(key);
-      for (const other of pair) {
-        if (await usedElsewhere(env, other)) continue;
-        await env.R2.delete(other);
-        removed.push(other);
-      }
+  try {
+    const read = await db(env, `audio_library?select=*&id=eq.${trackId}`);
+    if (!read.ok) {
+      console.error('delete-track: read failed', read.status, await read.text().catch(() => ''));
+      return json({ error: 'database read failed' }, 502);
     }
-  }
+    const [row] = await read.json();
+    if (!row) return json({ error: 'track not found' }, 404);
 
-  return json({ deleted: trackId, filesRemoved: removed });
+    const done = await removeTrack(env, row, null, { record: trackRecord(row) });
+    if (done.refused) {
+      // The database's own words stay in the server's log, never in the answer
+      console.error('delete-track: refused', done.refused);
+      return json({ error: 'database delete failed' }, 502);
+    }
+    // Gone already: a playlist left holding it is said, not a failure
+    const playlists = await movePlaylists(env, trackId, null).catch((e) => {
+      console.error('delete-track: playlists', String(e?.message ?? e));
+      return null;
+    });
+    await dropCards(request);
+    return json({ deleted: trackId, likes: done.likes, filesRemoved: done.removed, playlists });
+  } catch (e) {
+    console.error('delete-track: failed', String(e?.message ?? e));
+    return json({ error: 'delete failed' }, 502);
+  }
 }

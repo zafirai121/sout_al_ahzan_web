@@ -93,7 +93,7 @@ export async function onRequestGet({ request, next, waitUntil }) {
   let tracks, reciters;
   try {
     [tracks, reciters] = await Promise.all([
-      fetchAll('audio_library', 'id,created_at', 'file_url=not.is.null&file_url=neq.'),
+      fetchAll('audio_library', 'id,created_at,reciter_id,reciter_name', 'file_url=not.is.null&file_url=neq.'),
       fetchAll('reciters', 'id,name,created_at'),
     ]);
   } catch {
@@ -104,7 +104,12 @@ export async function onRequestGet({ request, next, waitUntil }) {
     return new Response(fallback.body, { status: fallback.status, headers });
   }
 
-  const validReciters = reciters.filter((r) => isValidId(String(r.id)) && r.name?.trim() && r.name.trim() !== NOT_A_RECITER);
+  // A reciter's page is offered only with a track on it (by its id, or older ones by its name): an
+  // empty page (one left behind when a name was written anew) answers search engines "not found"
+  const withTracks = new Set(tracks.map((t) => String(t.reciter_id ?? '')).filter(Boolean));
+  const namesOnTracks = new Set(tracks.map((t) => String(t.reciter_name ?? '').trim()).filter(Boolean));
+  const validReciters = reciters.filter((r) => isValidId(String(r.id)) && r.name?.trim() && r.name.trim() !== NOT_A_RECITER
+    && (withTracks.has(String(r.id)) || namesOnTracks.has(r.name.trim())));
   const validTracks = tracks.filter((t) => isValidId(String(t.id)));
 
   const urls = [

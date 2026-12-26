@@ -62,6 +62,11 @@ export function aliasesAfterMerge(aliases, fromName, fromId, intoId) {
   return out;
 }
 
+/** The aliases once page [id] is gone: the names that went to it go too (a track sent with one gets a page again). */
+export function aliasesWithout(aliases, id) {
+  return Object.fromEntries(Object.entries(aliases || {}).filter(([, to]) => Number(to) !== Number(id)));
+}
+
 async function allReciters(env, db) {
   const res = await db(env, 'reciters?select=id,name&order=id.asc');
   if (!res.ok) throw new Error(`reciters read: ${res.status}`);

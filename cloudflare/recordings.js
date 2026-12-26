@@ -47,3 +47,15 @@ export function playlistAfter(tracks, gone, keep) {
   const as = (item) => (typeof item === 'number' ? keep : String(item).startsWith('cloud_') ? `cloud_${keep}` : String(keep));
   return tracks.flatMap((item) => (idOf(item) !== gone ? [item] : hasKept ? [] : [as(item)]));
 }
+
+/**
+ * A playlist's tracks once track [gone] is deleted for good, nothing in its
+ * place: every other item exactly as it was, in its order (an item that is
+ * not a track's id, whatever it is, stays). null: unchanged.
+ */
+export function playlistWithout(tracks, gone) {
+  if (!Array.isArray(tracks)) return null;
+  const isGone = (item) => (typeof item === 'number' || typeof item === 'string')
+    && /^(cloud_)?\d+$/.test(String(item)) && Number(String(item).replace(/^cloud_/, '')) === gone;
+  return tracks.some(isGone) ? tracks.filter((item) => !isGone(item)) : null;
+}

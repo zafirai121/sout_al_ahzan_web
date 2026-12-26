@@ -318,12 +318,16 @@ test('sitemapFunctionUsesParallelBatchesExcludesInvalidUrlsAndCaches', async () 
       return new Response(JSON.stringify([
         { id: 14, name: 'محمد باقر الخاقاني', created_at: '2026-11-01T00:00:00Z' },
         { id: 99, name: 'مجهول', created_at: '2026-11-01T00:00:00Z' },
-      ]), { headers: { 'content-type': 'application/json', 'content-range': '0-1/2' } });
+        // No track on it: left out (a page left behind when a name was written anew)
+        { id: 274, name: 'Haider Al Ebrahimy', created_at: '2026-11-01T00:00:00Z' },
+        // Its tracks carry only its name (older uploads): kept
+        { id: 31, name: 'باسم الكربلائي', created_at: '2026-11-01T00:00:00Z' },
+      ]), { headers: { 'content-type': 'application/json', 'content-range': '0-3/4' } });
     }
     if (u.includes('/audio_library?')) {
       return new Response(JSON.stringify([
-        { id: 21009, created_at: '2026-11-02T17:28:16Z' },
-        { id: 27535, created_at: '2026-11-13T06:15:51Z' },
+        { id: 21009, created_at: '2026-11-02T17:28:16Z', reciter_id: 14, reciter_name: 'محمد باقر الخاقاني' },
+        { id: 27535, created_at: '2026-11-13T06:15:51Z', reciter_id: null, reciter_name: 'باسم الكربلائي' },
       ]), { headers: { 'content-type': 'application/json', 'content-range': '0-1/2' } });
     }
     throw new Error('Unexpected fetch ' + u);
@@ -342,6 +346,8 @@ test('sitemapFunctionUsesParallelBatchesExcludesInvalidUrlsAndCaches', async () 
     assert.match(xml, /<loc>https:\/\/web\.soutalahzan\.com\/track\?id=27535<\/loc>/);
     assert.match(xml, /<loc>https:\/\/web\.soutalahzan\.com\/reciter\?id=14<\/loc>/);
     assert.doesNotMatch(xml, /reciter\?id=99/);
+    assert.doesNotMatch(xml, /reciter\?id=274/);
+    assert.match(xml, /<loc>https:\/\/web\.soutalahzan\.com\/reciter\?id=31<\/loc>/);
     assert.doesNotMatch(xml, /\?ids=|&amp;album=|\/category\/afrah/);
     assert.equal(fetchCalls, 2);
 

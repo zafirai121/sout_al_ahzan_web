@@ -133,8 +133,9 @@ test('deletingATrackDeletesItsMp3BesideItsCopy', async () => {
   const res = await onRequestPost({ env, request: adminPost('/api/admin/delete-track', { id: 7 }) });
   assert.equal(res.status, 200);
   assert.deepEqual((await res.json()).filesRemoved, ['user_uploads/u/audio_1.m4a', 'user_uploads/u/audio_1.mp3']);
-  assert.equal(bucket.objects.size, 1); // what remains: the library's change mark
-  assert.ok(bucket.objects.has('library/v1/changed.json'));
+  // What remains: the library's change mark and the track's own details, kept first
+  assert.deepEqual([...bucket.objects.keys()].map((k) => k.replace(/\/\d{4}-\d{2}-\d{2}\//, '/<day>/')).sort(),
+    ['backups/removed-tracks/<day>/7.json', 'library/v1/changed.json']);
 });
 
 test('deletingATrackKeepsTheOtherHalfAnotherTrackUses', async () => {

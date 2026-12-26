@@ -38,7 +38,8 @@ async function reciterPage({ request, next }) {
   const [response, rows, byId] = await Promise.all([
     next(),
     isValidId(id) ? query(`reciters?id=eq.${id}&select=id,name,image_url`, HOUR).catch(() => null) : null,
-    isValidId(id) ? all(`audio_library?reciter_id=eq.${id}&select=id,title,album&order=id.asc`).catch(() => []) : [],
+    // null: the database did not answer (not "no tracks")
+    isValidId(id) ? all(`audio_library?reciter_id=eq.${id}&select=id,title,album&order=id.asc`).catch(() => null) : [],
   ]);
   if (!response.headers.get('content-type')?.includes('text/html')) {
     return response;
@@ -72,10 +73,23 @@ async function reciterPage({ request, next }) {
   // Always canonicalize to the clean reciter URL (even when &album=... is present)
   const url = `${SITE_URL}/reciter?id=${reciter.id}`;
   // Older uploads may carry only the name
-  const found = byId.length
-    ? byId
-    : await all(`audio_library?reciter_name=eq.${encodeURIComponent(name)}&select=id,title,album&order=id.asc`).catch(() => []);
-  const tracks = found.map((t) => ({ id: t.id, name: shownTitle(t.title || 'قصيدة', name) || 'قصيدة', album: t.album }));
+  const byName = byId?.length
+    ? null
+    : await all(`audio_library?reciter_name=eq.${encodeURIComponent(name)}&select=id,title,album&order=id.asc`).catch(() => null);
+  const found = byId?.length ? byId : byName?.length ? byName : byId === null || byName === null ? null : [];
+  // A page no track is on (both asked, both answered: none), as one left behind when a
+  // reciter's name was written anew: not a page for search engines to keep
+  if (found !== null && !found.length) {
+    return withSeo(response, {
+      title: `الرادود غير موجود | ${SITE_NAME}`,
+      description: `لا توجد قصائد لهذا الرادود في مكتبة ${SITE_NAME}.`,
+      url: `${SITE_URL}/reciter?id=${reciter.id}`,
+      type: 'website',
+      robots: 'noindex, follow',
+      status: 404,
+    });
+  }
+  const tracks = (found ?? []).map((t) => ({ id: t.id, name: shownTitle(t.title || 'قصيدة', name) || 'قصيدة', album: t.album }));
   const releases = new Set(tracks.map((t) => (t.album || '').trim()).filter(Boolean)).size;
 
   const title = `${name} | ${SITE_NAME}`;
