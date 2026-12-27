@@ -16,8 +16,10 @@
 //      (not a guest): Gemini hears the track and says when each written line
 //      is sung, and the result is kept, so the next listener gets it at once.
 //      The answer comes when they are timed (a minute or so); meanwhile the
-//      same track's GET says 'processing'. Words are never written from the
-//      audio: a track with none written is refused (422 { error: 'no text' }).
+//      same track's GET says 'processing'. If the listener leaves it goes on
+//      for LEFT_MS; not done by then, the track is given back.
+//      Words are never written from the audio: a track with none written is
+//      refused (422 { error: 'no text' }).
 //      401 not signed in · 403 guest · 404 no such track · 413 longer than 30
 //      minutes (60 when the admin asks) · 429 { limit: 'account' | 'site' } today's requests used up ·
 //      503 { status: 'none' } Gemini busy, try again later.
@@ -90,7 +92,16 @@ export async function onRequestGet({ request }) {
   return noStore(answer(lyricsOf(row, Date.now())));
 }
 
-export async function onRequestPost({ request, env }) {
+/**
+ * How long a timing goes on once the listener who asked has left (closed the
+ * page, lost the connection). Cloudflare ends it 30 seconds after they left,
+ * whatever waitUntil holds: the track is given back while that can be done.
+ * https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil
+ */
+export const LEFT_MS = 20 * 1000;
+
+export async function onRequestPost(context) {
+  const { request, env } = context;
   if (!env.SUPABASE_SERVICE_ROLE_KEY || !env.GEMINI_API_KEY || !env.R2) return json({ error: 'server not configured' }, 500);
 
   const caller = await getCaller(request);
@@ -104,16 +115,21 @@ export async function onRequestPost({ request, env }) {
   // Timing again what was timed: the admin's, as the server knows the caller
   const force = body.forceResync === true;
   if (force && !caller.isAdmin) return json({ error: 'admin only' }, 403);
-  return timeTrack(env, id, caller, force);
+  // Held by the server too: the listener may leave before it is done
+  const work = timeTrack(env, id, caller, force, request.signal);
+  context.waitUntil?.(work.catch(() => {}));
+  return work;
 }
 
 /**
  * Times track [id]'s written words now, for [caller] ({ uid, isAdmin }, as
  * the server knows them); [force]: timed again even when they were (the
- * admin's). Answers as POST above. The tracks the admin sends to Gemini from
- * the studio are timed through here too (functions/api/lyrics-queue-run.js).
+ * admin's); [gone]: the signal that they left, for a caller who may
+ * (enable_request_signal in wrangler.toml). Answers as POST above. The tracks
+ * the admin sends to Gemini from the studio are timed through here too
+ * (functions/api/lyrics-queue-run.js).
  */
-export async function timeTrack(env, id, caller, force = false) {
+export async function timeTrack(env, id, caller, force = false, gone = null) {
   const found = await db(env, `audio_library?id=eq.${id}&select=status,user_id,file_url,duration,${COLUMNS}`);
   if (!found.ok) {
     console.error('lyrics: read failed', found.status);
@@ -160,8 +176,6 @@ export async function timeTrack(env, id, caller, force = false) {
     return json({ error: 'database update failed' }, 502);
   }
   if (!(await locked.json()).length) return json({ status: 'processing', text }, 202);
-  // Counted against the day's requests; the admin's (the studio's queue too) leave the listeners' share whole
-  if (!caller.isAdmin) await noteLyricsRequest(env.R2, caller.uid, id, now);
 
   // From here the lock is always given back: done, failed, or free to try again.
   // Whether the database took it (its own words stay out of the log: only its number)
@@ -177,8 +191,22 @@ export async function timeTrack(env, id, caller, force = false) {
   const asBefore = { lyrics_status: current.status === 'done' ? 'done' : 'none' };
   // What the database won't take must not keep the track locked: once more, with its state alone
   const giveBack = async (fields) => (await release(fields)) || release(asBefore);
+
+  // Not done LEFT_MS after the caller left: let go, as any failure that may pass
+  let clock;
+  let onLeft;
+  const late = new Promise((_, reject) => {
+    onLeft = () => { clock = setTimeout(() => reject(new LyricsError('the listener left', { retry: true })), LEFT_MS); };
+  });
+  late.catch(() => {});
+  const inTime = (work) => Promise.race([work, late]);
+  if (gone?.aborted) onLeft();
+  else gone?.addEventListener('abort', onLeft, { once: true });
+
   try {
-    const audio = await openAudio(env, source);
+    // Counted against the day's requests; the admin's (the studio's queue too) leave the listeners' share whole
+    if (!caller.isAdmin) await noteLyricsRequest(env.R2, caller.uid, id, now);
+    const audio = await inTime(openAudio(env, source));
     if (!seconds && tooLong(null, audio.size, caller.isAdmin)) {
       audio.cancel();
       await giveBack(asBefore);
@@ -187,7 +215,7 @@ export async function timeTrack(env, id, caller, force = false) {
     // Streamed from the bucket to Google, never held whole
     const { readable, writable } = new FixedLengthStream(audio.size);
     audio.stream.pipeTo(writable).catch(() => {});
-    const raw = await alignLyrics({
+    const raw = await inTime(alignLyrics({
       apiKey: env.GEMINI_API_KEY,
       model: env.GEMINI_MODEL || DEFAULT_MODEL,
       thinkingLevel: env.GEMINI_THINKING || DEFAULT_THINKING,
@@ -196,7 +224,7 @@ export async function timeTrack(env, id, caller, force = false) {
       size: audio.size,
       mimeType: audio.mimeType,
       name: `track-${id}`,
-    });
+    }));
     const lines = cleanLines(raw, units, seconds);
     if (!lines.length) throw new LyricsError('no line heard');
     // Checked once more as it is kept: every line written, times in order, within the track
@@ -218,6 +246,9 @@ export async function timeTrack(env, id, caller, force = false) {
     }
     await giveBack(retry ? asBefore : { lyrics_status: 'failed', synced_lyrics: failureMark(units) });
     return retry ? json({ status: 'none', error: 'busy' }, 503) : json({ status: 'failed', text });
+  } finally {
+    clearTimeout(clock);
+    gone?.removeEventListener('abort', onLeft);
   }
 }
 

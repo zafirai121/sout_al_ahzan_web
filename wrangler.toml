@@ -3,6 +3,9 @@
 name = "sout-al-ahzan-web"
 pages_build_output_dir = "out"
 compatibility_date = "2025-09-01"
+# request.signal says when a visitor leaves (functions/api/lyrics.js gives a
+# track back then); on by itself only from compatibility_date 2026-11-17
+compatibility_flags = ["enable_request_signal"]
 
 # R2 bucket behind https://soutalahzan.com — used by functions/api/upload.js
 [[r2_buckets]]

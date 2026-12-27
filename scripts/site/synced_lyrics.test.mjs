@@ -158,8 +158,8 @@ test('fiveADayForAnAccountAHundredForTheSite', async () => {
   assert.equal(await overLyricsLimit(r2, 'someone-new', NOW), 'site');
 });
 
-// Gemini answered here: the steps it is asked, in order
-function fakeGemini({ answer, status = 200, state = 'ACTIVE', finishReason = 'STOP' } = {}) {
+// Gemini answered here: the steps it is asked, in order. [hold]: a promise its answer waits for
+function fakeGemini({ answer, status = 200, state = 'ACTIVE', finishReason = 'STOP', hold = null } = {}) {
   const calls = [];
   const fetchImpl = async (url, init = {}) => {
     calls.push({ url: String(url), method: init.method || 'GET', headers: init.headers || {}, body: init.body });
@@ -169,6 +169,7 @@ function fakeGemini({ answer, status = 200, state = 'ACTIVE', finishReason = 'ST
     if (u.endsWith('/v1beta/files/abc') && init.method === 'DELETE') return new Response('{}');
     if (u.endsWith('/v1beta/files/abc')) return Response.json({ state: 'ACTIVE' });
     if (u.includes(':generateContent')) {
+      await hold;
       if (status !== 200) return new Response('{"error":{"message":"internal words"}}', { status });
       return Response.json({ candidates: [{ finishReason, content: { parts: [{ text: JSON.stringify(answer ?? [{ time: '00:03', line: 1 }]) }] } }] });
     }
@@ -270,7 +271,7 @@ function world({ row, caller = { id: 'u1' }, gemini = {}, refuse = () => null })
   };
   return { r2, g, patches, env: { R2: r2, SUPABASE_SERVICE_ROLE_KEY: 's', GEMINI_API_KEY: 'k' } };
 }
-const { onRequestGet, onRequestPost } = await import('../../functions/api/lyrics.js');
+const { onRequestGet, onRequestPost, LEFT_MS } = await import('../../functions/api/lyrics.js');
 const post = (env, id = 1, token = 't') =>
   onRequestPost({ env, request: new Request('https://x/api/lyrics', { method: 'POST', headers: token ? { authorization: `Bearer ${token}` } : {}, body: JSON.stringify({ id }) }) });
 const POEM = 'يا حسين\nيا مظلوم';
@@ -468,6 +469,106 @@ test('aRefusedSaveNeverLeavesTheTrackLocked', async () => {
   } finally {
     console.error = quiet;
   }
+});
+
+/**
+ * A request on its way while Gemini is at it, sent as Cloudflare hands it
+ * over: leave() is the listener closing the page, answer() is Gemini done.
+ * The clock is the test's own ([t].mock.timers).
+ */
+async function onItsWay(t, { row, caller, body = { id: 1 }, gemini = {}, gone = false }) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let answer;
+  const w = world({ row, caller, gemini: { ...gemini, hold: new Promise((resolve) => { answer = resolve; }) } });
+  const page = new AbortController();
+  if (gone) page.abort();
+  const kept = [];
+  const request = new Request('https://x/api/lyrics', { method: 'POST', headers: { authorization: 'Bearer t' }, body: JSON.stringify(body), signal: page.signal });
+  const res = onRequestPost({ env: w.env, request, waitUntil: (work) => kept.push(work) });
+  const settle = async () => { for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)); };
+  await settle();
+  const asked = () => w.g.calls.filter((c) => c.url.includes(':generateContent')).length;
+  assert.equal(asked(), 1);
+  assert.equal(row.lyrics_status, 'processing');
+  return {
+    ...w, res, kept, asked,
+    leave: async () => { page.abort(); await settle(); },
+    pass: async (ms) => { t.mock.timers.tick(ms); await settle(); },
+    answer: async () => { answer(); await settle(); },
+  };
+}
+
+test('aListenerWhoLeavesStillLeavesTheTrackTimed', async (t) => {
+  const row = baseRow();
+  const way = await onItsWay(t, { row });
+  // Held by the server, not by the page that asked
+  assert.equal(way.kept.length, 1);
+  await way.leave();
+  await way.pass(LEFT_MS - 1000);
+  await way.answer();
+  await way.kept[0];
+  assert.equal(row.lyrics_status, 'done');
+  assert.deepEqual(row.synced_lyrics, [{ time: 3, text: 'يا حسين' }]);
+  assert.equal(way.asked(), 1);
+  // Its copy at Google is deleted as ever
+  assert.ok(way.g.calls.some((c) => c.method === 'DELETE'));
+});
+
+test('notDoneSoonAfterTheListenerLeftTheTrackIsFree', async (t) => {
+  // Cloudflare lets the work go on 30 seconds after the listener left: given back well before
+  assert.ok(LEFT_MS >= 15_000 && LEFT_MS <= 25_000, String(LEFT_MS));
+  // [gone]: left before the track was even taken
+  for (const gone of [false, true]) {
+    const row = baseRow();
+    const way = await onItsWay(t, { row, gone });
+    if (!gone) await way.leave();
+    await way.pass(LEFT_MS - 1);
+    assert.equal(row.lyrics_status, 'processing');
+    await way.pass(1);
+    assert.equal(row.lyrics_status, 'none');
+    assert.equal(row.synced_lyrics, null);
+    await way.kept[0];
+    // The next listener has it now: an answer that comes after all changes nothing of theirs
+    Object.assign(row, { lyrics_status: 'processing', lyrics_updated_at: 'theirs' });
+    await way.answer();
+    assert.deepEqual([row.lyrics_status, row.lyrics_updated_at, row.synced_lyrics], ['processing', 'theirs', null]);
+    t.mock.timers.reset();
+  }
+  // Timed again by the admin, who left: still timed, its lines as they were
+  const row = timedRow();
+  const way = await onItsWay(t, { row, caller: ADMIN, body: { id: 1, forceResync: true } });
+  await way.leave();
+  await way.pass(LEFT_MS);
+  assert.equal(row.lyrics_status, 'done');
+  assert.deepEqual(row.synced_lyrics, TIMED);
+});
+
+test('aListenerWhoStaysIsWaitedForAsBefore', async (t) => {
+  const row = baseRow();
+  const way = await onItsWay(t, { row });
+  await way.pass(5 * 60 * 1000);
+  assert.equal(row.lyrics_status, 'processing');
+  await way.answer();
+  assert.equal((await (await way.res).json()).status, 'done');
+  assert.equal(row.lyrics_status, 'done');
+});
+
+test('theSiteIsToldWhenAListenerLeaves', () => {
+  // Without it request.signal says nothing (this compatibility_date is before 2026-11-17); before the first table, or it is that table's
+  const [top] = read('wrangler.toml').split(/^\[/m);
+  assert.match(top, /^compatibility_flags = \["enable_request_signal"\]$/m);
+});
+
+test('aRequestThatCannotBeCountedLeavesTheTrackFree', async () => {
+  const row = baseRow();
+  const w = world({ row });
+  w.r2.put = async () => { throw new Error('put: internal error (10001)'); };
+  const res = await post(w.env);
+  assert.equal(res.status, 503);
+  assert.deepEqual(await res.json(), { status: 'none', error: 'busy' });
+  assert.equal(row.lyrics_status, 'none');
+  // Nothing sent uncounted: the day's limit stands
+  assert.equal(w.g.calls.length, 0);
 });
 
 test('theDailyLimitIsSaid', async () => {
