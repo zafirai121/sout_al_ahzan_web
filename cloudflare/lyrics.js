@@ -92,6 +92,16 @@ export function textKey(units) {
   return h.toString(16).padStart(8, '0');
 }
 
+/**
+ * What synced_lyrics holds for words ([units]) Gemini failed on: a list, as
+ * the database takes nothing else there (audio_library_synced_lyrics_is_array,
+ * supabase/migrations/add_synced_lyrics.sql). scripts/batch_lyrics.py writes the same.
+ */
+export const failureMark = (units) => [{ failed: textKey(units) }];
+
+/** Whether [value] (synced_lyrics) says that these very words failed: a list, or the bare object written before */
+export const failedOn = (value, units) => (Array.isArray(value) ? value[0] : value)?.failed === textKey(units);
+
 /** Whether timed lines still show the words written now (each is one of its lines) */
 export function linesMatch(lines, units) {
   const written = new Set(units);
@@ -314,8 +324,12 @@ export class LyricsError extends Error {
   }
 }
 
-// Busy or out of quota (429) and Google's own failures (5xx) may pass; anything else won't
-const failed = (res, step) => new LyricsError(`${step}: ${res.status}`, { retry: res.status === 429 || res.status >= 500 });
+// Busy or out of quota (429) and Google's own failures (5xx) may pass. So may
+// what is the site's fault and no track's: its key (401, 403), its credit
+// (402), its model (404). Anything else won't: the track is marked failed.
+// https://aistudio.google.com/docs/api-errors
+const MAY_PASS = new Set([401, 402, 403, 404, 429]);
+const failed = (res, step) => new LyricsError(`${step}: ${res.status}`, { retry: MAY_PASS.has(res.status) || res.status >= 500 });
 
 const BUSY_PAUSES = [5000, 15000];
 
@@ -330,7 +344,7 @@ const REFUSED = new Set(['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTEN
  * been read.
  */
 export async function alignLyrics({ model = DEFAULT_MODEL, thinkingLevel = DEFAULT_THINKING, units, ...rest }) {
-  if (!/^[a-z0-9][a-z0-9.-]{0,80}$/.test(model)) throw new LyricsError('bad model name');
+  if (!/^[a-z0-9][a-z0-9.-]{0,80}$/.test(model)) throw new LyricsError('bad model name', { retry: true });
   if (!Array.isArray(units) || !units.length) throw new LyricsError('no written lines');
   const { value } = await askAboutAudio({
     ...rest,
