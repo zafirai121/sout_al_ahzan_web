@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   PER_DAY, PROMPT, UNIT_BREAKS, LyricsError, alignLyrics, audioMime, audioSource, cleanLines, durationSeconds,
-  generateRequest, linesMatch, lyricUnits, noteLyricsRequest, overLyricsLimit, parseClock, promptFor, textKey, tooLong,
+  failedOn, failureMark, generateRequest, linesMatch, lyricUnits, noteLyricsRequest, overLyricsLimit, parseClock, promptFor, textKey, tooLong,
 } from '../../cloudflare/lyrics.js';
 import { activeLine, lyricsSearchUrl } from '../../src/lib/synced_lyrics.ts';
 import { MAX_TEXT, SUBMITS_PER_DAY, cleanLyricsText, cleanSourceUrl, textProblem } from '../../cloudflare/lyrics_submit.js';
 import { timedLinesOk } from '../../cloudflare/lyrics.js';
+import { refusedByTheDatabase } from './fakes.mjs';
 
 const root = new URL('../../', import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
@@ -122,6 +123,10 @@ test('theBatchScriptAsksTheSameWords', () => {
   const py = read('scripts/batch_lyrics.py');
   assert.ok(py.includes(PROMPT), 'scripts/batch_lyrics.py must send PROMPT exactly');
   assert.ok(py.includes(UNIT_BREAKS), 'scripts/batch_lyrics.py must split the written words with UNIT_BREAKS');
+  // The mark of a failure, and the errors that are no track's fault
+  assert.match(py, /return \[\{"failed": text_key\(units\)\}\]/);
+  const mayPass = /MAY_PASS = new Set\(\[([\d, ]+)\]\)/.exec(read('cloudflare/lyrics.js'))[1];
+  assert.ok(py.includes(`MAY_PASS = {${mayPass}}`), 'scripts/batch_lyrics.py must hold the same MAY_PASS');
   assert.match(read('scripts/requirements.txt'), /^google-genai/m);
 });
 
@@ -235,7 +240,8 @@ globalThis.FixedLengthStream = class {
   }
 };
 
-function world({ row, caller = { id: 'u1' }, gemini = {} }) {
+// [refuse]: what the database answers a change it won't take (or throws), null when it takes it
+function world({ row, caller = { id: 'u1' }, gemini = {}, refuse = () => null }) {
   const r2 = bucket();
   r2.get = async (key) => (key === 'user_uploads/u1/a.mp3' ? { body: new Blob(['bytes']).stream(), size: 5, httpMetadata: { contentType: 'audio/mpeg' } } : null);
   const g = fakeGemini(gemini);
@@ -248,6 +254,8 @@ function world({ row, caller = { id: 'u1' }, gemini = {} }) {
       if (init.method === 'PATCH') {
         const fields = JSON.parse(init.body);
         patches.push({ url: u, fields });
+        const refused = refusedByTheDatabase(fields) ?? refuse(fields);
+        if (refused) return refused;
         const status = /lyrics_status=eq\.(\w+)/.exec(u)?.[1];
         const at = /lyrics_updated_at=eq\.([^&]+)/.exec(u)?.[1];
         const match = (!status || row.lyrics_status === status)
@@ -356,7 +364,8 @@ test('busyGeminiLeavesItFreeARefusalMarksItFailed', async () => {
   const res = await post(world({ row: refused, gemini: { finishReason: 'RECITATION' } }).env);
   assert.deepEqual(await res.json(), { status: 'failed', text: POEM });
   assert.equal(refused.lyrics_status, 'failed');
-  assert.deepEqual(refused.synced_lyrics, { failed: textKey(['يا حسين', 'يا مظلوم']) });
+  // As a list, the only thing the database takes there
+  assert.deepEqual(refused.synced_lyrics, [{ failed: textKey(['يا حسين', 'يا مظلوم']) }]);
   // No written line heard, or only numbers not in the list: failed too
   for (const answer of [[], [{ time: '00:03', line: 7 }]]) {
     const silent = baseRow();
@@ -373,6 +382,92 @@ test('busyGeminiLeavesItFreeARefusalMarksItFailed', async () => {
   assert.deepEqual(await getLyrics(), { status: 'none', text: refused.lyrics });
   assert.equal((await post(w.env)).status, 200);
   assert.equal(refused.lyrics_status, 'done');
+});
+
+test('aFailureKeptTheOldWayIsStillKnown', async () => {
+  const units = ['يا حسين', 'يا مظلوم'];
+  assert.equal(failedOn(failureMark(units), units), true);
+  assert.equal(failedOn({ failed: textKey(units) }, units), true);
+  for (const other of [null, undefined, [], {}, [{ time: 3, text: 'يا حسين' }], failureMark(['يا عباس'])]) assert.equal(failedOn(other, units), false, JSON.stringify(other));
+  const w = world({ row: { ...baseRow(), lyrics_status: 'failed', synced_lyrics: { failed: textKey(units) } } });
+  assert.deepEqual(await getLyrics(), { status: 'failed', text: POEM });
+  assert.deepEqual(await (await post(w.env)).json(), { status: 'failed', text: POEM });
+  assert.equal(w.g.calls.length, 0);
+});
+
+test('theSitesOwnFaultIsNotTheTracksFailure', async () => {
+  // The key (401, 403), the account's credit (402), the model (404, or a name that can't be one): the track is left free
+  const faults = [401, 402, 403, 404].map((status) => [{ status }, {}]);
+  for (const [gemini, env] of [...faults, [{}, { GEMINI_MODEL: 'No Such Model' }]]) {
+    const row = baseRow();
+    const res = await post({ ...world({ row, gemini }).env, ...env });
+    const why = JSON.stringify([gemini, env]);
+    assert.equal(res.status, 503, why);
+    assert.deepEqual(await res.json(), { status: 'none', error: 'busy' }, why);
+    assert.equal(row.lyrics_status, 'none', why);
+    assert.equal(row.synced_lyrics, null, why);
+  }
+  // A request Gemini won't take is the track's: not sent again
+  const row = baseRow();
+  await post(world({ row, gemini: { status: 400 } }).env);
+  assert.equal(row.lyrics_status, 'failed');
+});
+
+test('aRefusedSaveNeverLeavesTheTrackLocked', async () => {
+  const quiet = console.error;
+  const said = [];
+  console.error = (...words) => said.push(words.join(' '));
+  /** The first change to [status] is refused ([how]), the next ones are taken */
+  const once = (status, how) => {
+    let left = 1;
+    return (fields) => (fields.lyrics_status === status && left-- > 0 ? how() : null);
+  };
+  const refusal = () => Response.json({ message: 'violates check constraint "internal_name"' }, { status: 400 });
+  const dropped = () => { throw new TypeError('connection dropped by internal_name'); };
+  try {
+    for (const how of [refusal, dropped]) {
+      // The mark of a failure: this listener is told, and the track is free
+      let row = baseRow();
+      let res = await post(world({ row, gemini: { finishReason: 'RECITATION' }, refuse: once('failed', how) }).env);
+      assert.deepEqual(await res.json(), { status: 'failed', text: POEM });
+      assert.equal(row.lyrics_status, 'none');
+      // The lines timed: free to be timed again
+      row = baseRow();
+      res = await post(world({ row, refuse: once('done', how) }).env);
+      assert.equal(res.status, 503);
+      assert.equal(row.lyrics_status, 'none');
+      // Timed again by the admin and failed: still timed, its lines as they were
+      row = timedRow();
+      res = await postBody(world({ row, caller: ADMIN, gemini: { finishReason: 'RECITATION' }, refuse: once('done', how) }).env, { id: 1, forceResync: true });
+      assert.equal((await res.json()).status, 'done');
+      assert.equal(row.lyrics_status, 'done');
+      assert.deepEqual(row.synced_lyrics, TIMED);
+      // Too long, known only once its file is opened
+      row = { ...baseRow(), duration: null };
+      const long = world({ row, refuse: once('none', how) });
+      long.r2.get = async () => ({ body: new Blob(['bytes']).stream(), size: 41 * 1024 * 1024, httpMetadata: {} });
+      assert.equal((await post(long.env)).status, 413);
+      assert.equal(row.lyrics_status, 'none');
+    }
+    // Too long for the admin too, on a track already timed: still timed
+    const kept = { ...timedRow(), duration: null };
+    const longer = world({ row: kept, caller: ADMIN });
+    longer.r2.get = async () => ({ body: new Blob(['bytes']).stream(), size: 81 * 1024 * 1024, httpMetadata: {} });
+    assert.equal((await postBody(longer.env, { id: 1, forceResync: true })).status, 413);
+    assert.equal(kept.lyrics_status, 'done');
+    assert.deepEqual(kept.synced_lyrics, TIMED);
+    assert.ok(said.some((line) => /track 1 .*400/.test(line)), said.join('\n'));
+    // The database's own words are not even in the log
+    assert.ok(!said.some((line) => line.includes('internal_name')), said.join('\n'));
+
+    // The database takes nothing: tried twice, not for ever, and the listener is still answered
+    const row = baseRow();
+    const w = world({ row, gemini: { finishReason: 'RECITATION' }, refuse: (fields) => (fields.lyrics_status === 'processing' ? null : refusal()) });
+    assert.deepEqual(await (await post(w.env)).json(), { status: 'failed', text: POEM });
+    assert.deepEqual(w.patches.map((p) => p.fields.lyrics_status), ['processing', 'failed', 'none']);
+  } finally {
+    console.error = quiet;
+  }
 });
 
 test('theDailyLimitIsSaid', async () => {
@@ -540,7 +635,11 @@ function lyricsDb({ caller = { id: 'u1' }, track = { id: 1, status: 'public', us
     const query = new URL(u).searchParams;
     if (u.includes('/rest/v1/audio_library')) {
       const hit = track && query.get('id') === `eq.${track.id}` ? [track] : [];
-      if (method === 'PATCH') hit.forEach((t) => Object.assign(t, JSON.parse(init.body)));
+      if (method === 'PATCH') {
+        const refused = refusedByTheDatabase(JSON.parse(init.body));
+        if (refused) return refused;
+        hit.forEach((t) => Object.assign(t, JSON.parse(init.body)));
+      }
       return Response.json(hit.map((t) => ({ ...t })));
     }
     if (u.includes('/rest/v1/pending_lyrics')) {

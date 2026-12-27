@@ -32,6 +32,7 @@ GEMINI_MODEL and GEMINI_THINKING may be set as for the site. Each track is locke
 ('processing') while it is timed, so the site never times the same one at
 the same time; a track it can't finish is given back ('none') or marked
 'failed' when Gemini refuses it or hears none of its lines. Keys are never printed.
+(tests: scripts/test_batch_lyrics.py)
 """
 
 import argparse
@@ -95,6 +96,8 @@ RESPONSE_SCHEMA = {
 
 # Gemini's own reasons to stop; asking again changes none of them
 REFUSED = {"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "LANGUAGE", "OTHER", "MAX_TOKENS"}
+# Errors that are no track's fault (MAY_PASS in cloudflare/lyrics.js): the key, the credit, the model, the quota
+MAY_PASS = {401, 402, 403, 404, 429}
 AUDIO_TYPES = {"mp3": "audio/mpeg", "m4a": "audio/mp4", "aac": "audio/aac", "opus": "audio/opus", "ogg": "audio/ogg", "wav": "audio/wav", "flac": "audio/flac"}
 ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
 
@@ -185,6 +188,12 @@ def clean_lines(raw, units, duration=None):
         lines.append({"time": at, "text": units[n - 1]})
     lines.sort(key=lambda line: line["time"])
     return lines[:MAX_LINES]
+
+
+def failure_mark(units):
+    """What synced_lyrics holds for words Gemini failed on, as failureMark in
+    cloudflare/lyrics.js: a list, as the database takes nothing else there."""
+    return [{"failed": text_key(units)}]
 
 
 class Supabase:
@@ -372,10 +381,21 @@ def main():
             continue
 
         def release(fields):
+            """Whether the database took it (its own words are not printed: only its number)."""
             # Timed again (--force) and not done: the lines timed before stay
             if was == "done" and fields.get("lyrics_status") != "done":
                 fields = {"lyrics_status": "done"}
-            db.patch(f"audio_library?id=eq.{track_id}&lyrics_status=eq.processing", {**fields, "lyrics_updated_at": now_iso()})
+            try:
+                db.patch(f"audio_library?id=eq.{track_id}&lyrics_status=eq.processing", {**fields, "lyrics_updated_at": now_iso()})
+                return True
+            except requests.RequestException as err:
+                why = err.response.status_code if err.response is not None else type(err).__name__
+                print(f"{label}: not saved as {fields['lyrics_status']} ({why})")
+                return False
+
+        def give_back(fields):
+            # What the database won't take must not keep the track locked: once more, with its state alone
+            return release(fields) or release({"lyrics_status": "none"})
 
         for attempt in range(1, MAX_TRIES + 1):
             try:
@@ -387,12 +407,13 @@ def main():
                     raise Refused("no line heard")
                 if not timed_lines_ok(lines, units, duration):
                     raise Refused("lines out of order")
-                release({"synced_lyrics": lines, "lyrics_status": "done", "lyrics_sync_source": "aligned_from_text"})
+                if not release({"synced_lyrics": lines, "lyrics_status": "done", "lyrics_sync_source": "aligned_from_text"}):
+                    raise RuntimeError("lines not saved")
                 print(f"{label}: {len(lines)} lines timed")
                 done += 1
                 break
             except Refused as err:
-                release({"lyrics_status": "failed", "synced_lyrics": {"failed": text_key(units)}})
+                give_back({"lyrics_status": "failed", "synced_lyrics": failure_mark(units)})
                 print(f"{label}: failed ({err})")
                 failed += 1
                 break
@@ -402,17 +423,17 @@ def main():
                     print(f"{label}: Gemini {'says too many requests' if err.code == 429 else 'is busy'}; waiting {RATE_LIMIT_WAIT} s (try {attempt}/{MAX_TRIES})")
                     time.sleep(RATE_LIMIT_WAIT)
                     continue
-                if isinstance(err, errors.ClientError) and err.code != 429:
-                    release({"lyrics_status": "failed", "synced_lyrics": {"failed": text_key(units)}})
+                if isinstance(err, errors.ClientError) and err.code not in MAY_PASS:
+                    give_back({"lyrics_status": "failed", "synced_lyrics": failure_mark(units)})
                     print(f"{label}: failed (Gemini {err.code})")
                     failed += 1
                 else:
-                    release({"lyrics_status": "none"})
+                    give_back({"lyrics_status": "none"})
                     print(f"{label}: left for later (Gemini {err.code})")
                     skipped += 1
                 break
             except Exception as err:  # the network, the file, Supabase: left for another run
-                release({"lyrics_status": "none"})
+                give_back({"lyrics_status": "none"})
                 print(f"{label}: left for later ({type(err).__name__})")
                 skipped += 1
                 break

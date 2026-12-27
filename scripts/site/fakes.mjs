@@ -223,3 +223,13 @@ export function fakeDatabase(supabaseUrl, tables) {
   };
   return { tables, calls, handle };
 }
+
+/**
+ * What the database answers a change of audio_library its own rule refuses
+ * (audio_library_synced_lyrics_is_array, supabase/migrations/add_synced_lyrics.sql:
+ * synced_lyrics is null or a list); null when it takes it.
+ */
+export function refusedByTheDatabase(fields) {
+  if (fields.synced_lyrics == null || Array.isArray(fields.synced_lyrics)) return null;
+  return Response.json({ code: '23514', message: 'violates check constraint "audio_library_synced_lyrics_is_array"' }, { status: 400 });
+}

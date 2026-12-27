@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { lyricUnits, manualLines, MANUAL } from '../../cloudflare/lyrics.js';
+import { refusedByTheDatabase } from './fakes.mjs';
 import { cleanLyricsText } from '../../cloudflare/lyrics_submit.js';
 import {
   REACTION, SPEEDS, FIRST_SPEED, carryStamps, clock, lineCount, lineMap, linesOf, nextLine, nudge, stamp, stampsOf, studioWords,
@@ -156,7 +157,11 @@ function library({ caller = ADMIN, track = { id: 1, status: 'public', user_id: '
     if (u.includes('/auth/v1/user')) return caller ? Response.json(caller) : new Response('{}', { status: 401 });
     if (u.includes('/rest/v1/audio_library')) {
       const hit = track && new URL(u).searchParams.get('id') === `eq.${track.id}` ? [track] : [];
-      if (method === 'PATCH') hit.forEach((t) => Object.assign(t, JSON.parse(init.body)));
+      if (method === 'PATCH') {
+        const refused = refusedByTheDatabase(JSON.parse(init.body));
+        if (refused) return refused;
+        hit.forEach((t) => Object.assign(t, JSON.parse(init.body)));
+      }
       return Response.json(hit.map((t) => ({ ...t })));
     }
     throw new Error(`unexpected ${u}`);

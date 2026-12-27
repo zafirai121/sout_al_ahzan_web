@@ -6,6 +6,7 @@ import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { QUEUE_PREFIX, QUEUE_TRIES, readQueue, putEntry } from '../../cloudflare/lyrics_queue.js';
+import { refusedByTheDatabase } from './fakes.mjs';
 
 const root = new URL('../../', import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
@@ -112,6 +113,8 @@ function world({ rows = { 1: trackRow() }, caller = ADMIN, gemini = {} } = {}) {
       if (init.method === 'PATCH') {
         const fields = JSON.parse(init.body);
         patches.push({ url: u, fields });
+        const refused = refusedByTheDatabase(fields);
+        if (refused) return refused;
         const status = /lyrics_status=eq\.(\w+)/.exec(u)?.[1];
         const at = /lyrics_updated_at=eq\.([^&]+)/.exec(u)?.[1];
         const match = !!row && (!status || row.lyrics_status === status)

@@ -40,7 +40,7 @@ import { json, getCaller, db } from '../../cloudflare/server-api.js';
 import { SUPABASE_URL, SUPABASE_KEY, isValidId } from '../../cloudflare/seo.js';
 import {
   DEFAULT_MODEL, DEFAULT_THINKING, STALE_LOCK_MS, LyricsError, alignLyrics, audioMime, audioSource, cleanLines,
-  durationSeconds, linesMatch, lyricUnits, noteLyricsRequest, overLyricsLimit, textKey, timedLinesOk, tooLong,
+  durationSeconds, linesMatch, lyricUnits, failedOn, failureMark, noteLyricsRequest, overLyricsLimit, timedLinesOk, tooLong,
 } from '../../cloudflare/lyrics.js';
 
 const noStore = (res) => {
@@ -60,7 +60,7 @@ function lyricsOf(row, now) {
   }
   if (row.lyrics_status === 'processing' && !isStale(row, now)) return { status: 'processing', text, units };
   // A failure stands for the words it failed on; new words may be tried
-  if (row.lyrics_status === 'failed' && row.synced_lyrics?.failed === textKey(units)) return { status: 'failed', text, units };
+  if (row.lyrics_status === 'failed' && failedOn(row.synced_lyrics, units)) return { status: 'failed', text, units };
   return { status: 'none', text, units };
 }
 
@@ -163,17 +163,25 @@ export async function timeTrack(env, id, caller, force = false) {
   // Counted against the day's requests; the admin's (the studio's queue too) leave the listeners' share whole
   if (!caller.isAdmin) await noteLyricsRequest(env.R2, caller.uid, id, now);
 
-  // From here the lock is always given back: done, failed, or free to try again
-  const release = (fields) =>
-    db(env, `audio_library?id=eq.${id}&lyrics_status=eq.processing`, {
+  // From here the lock is always given back: done, failed, or free to try again.
+  // Whether the database took it (its own words stay out of the log: only its number)
+  const release = async (fields) => {
+    const res = await db(env, `audio_library?id=eq.${id}&lyrics_status=eq.processing`, {
       method: 'PATCH',
       body: JSON.stringify({ ...fields, lyrics_updated_at: new Date().toISOString() }),
-    });
+    }).catch(() => null);
+    if (!res?.ok) console.error('lyrics: track', id, 'not saved as', fields.lyrics_status, res?.status ?? 'no answer');
+    return Boolean(res?.ok);
+  };
+  // How the track stands when this timing comes to nothing: the lines timed before stay
+  const asBefore = { lyrics_status: current.status === 'done' ? 'done' : 'none' };
+  // What the database won't take must not keep the track locked: once more, with its state alone
+  const giveBack = async (fields) => (await release(fields)) || release(asBefore);
   try {
     const audio = await openAudio(env, source);
     if (!seconds && tooLong(null, audio.size, caller.isAdmin)) {
       audio.cancel();
-      await release({ lyrics_status: 'none' });
+      await giveBack(asBefore);
       return json({ error: 'track too long' }, 413);
     }
     // Streamed from the bucket to Google, never held whole
@@ -195,8 +203,9 @@ export async function timeTrack(env, id, caller, force = false) {
     if (!timedLinesOk(lines, units, seconds)) throw new LyricsError('lines out of order');
 
     const timedFrom = 'aligned_from_text';
-    const saved = await release({ synced_lyrics: lines, lyrics_status: 'done', lyrics_sync_source: timedFrom });
-    if (!saved.ok) throw new LyricsError(`save: ${saved.status}`, { retry: true });
+    if (!(await release({ synced_lyrics: lines, lyrics_status: 'done', lyrics_sync_source: timedFrom }))) {
+      throw new LyricsError('lines not saved', { retry: true });
+    }
     return json({ status: 'done', lines, source: timedFrom, text });
   } catch (err) {
     const retry = !(err instanceof LyricsError) || err.retry;
@@ -204,10 +213,10 @@ export async function timeTrack(env, id, caller, force = false) {
     console.error('lyrics: track', id, retry ? 'will be tried again:' : 'failed:', err?.message || err);
     // Timed again by the admin and failed: the lines timed before stay
     if (current.status === 'done') {
-      await release({ lyrics_status: 'done' }).catch(() => {});
+      await giveBack(asBefore);
       return json({ status: 'done', lines: current.lines, source: current.source, text, error: retry ? 'busy' : 'failed' }, retry ? 503 : 200);
     }
-    await release(retry ? { lyrics_status: 'none' } : { lyrics_status: 'failed', synced_lyrics: { failed: textKey(units) } }).catch(() => {});
+    await giveBack(retry ? asBefore : { lyrics_status: 'failed', synced_lyrics: failureMark(units) });
     return retry ? json({ status: 'none', error: 'busy' }, 503) : json({ status: 'failed', text });
   }
 }
