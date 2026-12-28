@@ -8,11 +8,17 @@ export const SUPABASE_KEY = 'sb_publishable_8jeopxp1S7VUh8hj0B6syA_4rSIaJuN';
 export const SITE_URL = 'https://web.soutalahzan.com';
 export const SITE_NAME = 'صوت الأحزان';
 
-export async function query(path, cacheTtl = 300) {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+const DEFAULT_QUERY_TIMEOUT_MS = 6000;
+
+export async function query(path, cacheTtl = 300, timeoutMs = DEFAULT_QUERY_TIMEOUT_MS) {
+  const init = {
     headers: { apikey: SUPABASE_KEY },
     cf: { cacheTtl, cacheEverything: true },
-  });
+  };
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' && timeoutMs > 0) {
+    init.signal = AbortSignal.timeout(timeoutMs);
+  }
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, init);
   if (!res.ok) throw new Error(`Supabase ${res.status}`);
   return res.json();
 }
@@ -37,7 +43,7 @@ export function isValidId(id) {
 // drawn it ([data-seo-slot]). Search engines read the page from there; the
 // script then draws the page over it (that part is drawn in the browser only:
 // React replaces it, it does not try to match it).
-export function withSeo(response, { title, description, url, image, type, jsonLd, content, status, robots }) {
+export function withSeo(response, { title, description, url, image, type, jsonLd, content, status, robots, extraHeaders }) {
   const meta = (attr, key, value) => `<meta ${attr}="${key}" content="${escapeHtml(value)}">`;
 
   // The page comes with no title of its own (src/app/track/page.tsx): its title is this one
@@ -82,9 +88,14 @@ export function withSeo(response, { title, description, url, image, type, jsonLd
     });
   }
   const transformed = rewriter.transform(response);
-  if (!status && !robots) return transformed;
+  if (!status && !robots && !extraHeaders) return transformed;
   const headers = new Headers(transformed.headers);
   if (robots) headers.set('X-Robots-Tag', robots);
+  if (extraHeaders) {
+    for (const [key, value] of Object.entries(extraHeaders)) {
+      headers.set(key, value);
+    }
+  }
   // A page for an id that is not (or no longer) in the library says so
   return new Response(transformed.body, { status: status || transformed.status, headers });
 }

@@ -37,17 +37,23 @@ export async function generateMetadata(
     title: pageTitle,
     description: description,
     alternates: { canonical: url },
+    // /category/afrah is a combined shelf of muwalid + nasheed (not in sitemap.xml):
+    // keep it navigable for visitors while preventing duplicate category indexing.
+    ...(id === 'afrah' ? { robots: { index: false, follow: true } } : {}),
     openGraph: {
       title: pageTitle,
       description: description,
       url,
+      siteName: 'صوت الأحزان',
+      locale: 'ar_SA',
       type: 'website',
       images: [{ url: 'https://web.soutalahzan.com/og-image.png', width: 1200, height: 630, alt: 'صوت الأحزان' }],
     },
     twitter: {
-      card: 'summary',
+      card: 'summary_large_image',
       title: pageTitle,
       description: description,
+      images: ['https://web.soutalahzan.com/og-image.png'],
     },
   };
 }

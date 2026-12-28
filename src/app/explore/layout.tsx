@@ -1,10 +1,13 @@
 import type { Metadata } from 'next';
+import { ownPage } from '@/lib/page_meta';
 
-// The page itself runs in the browser; its title and description come from here
-export const metadata: Metadata = {
-  title: 'استكشف | صوت الأحزان',
-  description: 'أحدث الإصدارات والأكثر استماعاً وكل رواديد صوت الأحزان.',
-};
+// Default canonical & og:url for static export; functions/explore.js specializes
+// ?type=recent, ?type=popular and ?type=reciters at the edge.
+export const metadata: Metadata = ownPage(
+  '/explore?type=recent',
+  'أحدث الإصدارات | صوت الأحزان',
+  'أحدث الإصدارات والأكثر استماعاً وكل رواديد صوت الأحزان.',
+);
 
 export default function ExploreLayout({ children }: { children: React.ReactNode }) {
   return children;

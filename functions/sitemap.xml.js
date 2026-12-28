@@ -63,7 +63,7 @@ async function fetchAll(table, select, filter = '') {
 }
 
 // Date of the latest SEO template improvement so search engines re-crawl updated track/reciter pages
-const PAGES_CHANGED = '2026-12-22';
+const PAGES_CHANGED = '2026-12-28';
 const isoDay = (value) => (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(0, 10) : '');
 const changed = (createdAt) => {
   const day = isoDay(createdAt);

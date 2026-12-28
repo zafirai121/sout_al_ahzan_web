@@ -133,7 +133,7 @@ function ExploreContent() {
 
 export default function ExplorePage() {
   return (
-    <Suspense fallback={<div className="content-inner" />}>
+    <Suspense fallback={<div className="content-inner" data-seo-slot="explore" />}>
       <ExploreContent />
     </Suspense>
   );

@@ -13,7 +13,7 @@ export const metadata: Metadata = {
   twitter: null,
 };
 
-export default async function TrackPage() {
+export default function TrackPage() {
   return (
     // data-seo-slot: functions/track.js puts the page's own words here for search
     // engines; the client component (drawn in the browser) replaces them

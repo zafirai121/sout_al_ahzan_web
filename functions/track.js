@@ -43,7 +43,16 @@ async function trackPage({ request, next }) {
     });
   }
   if (rows === null) {
-    return response;
+    // Transient Supabase failure: return 503 with Retry-After + canonical so search
+    // engines retry later instead of indexing an empty 200 HTML shell without canonical.
+    return withSeo(response, {
+      title: `الخدمة غير متاحة مؤقتاً | ${SITE_NAME}`,
+      description: `تعذّر تحميل بيانات المقطع مؤقتاً في مكتبة ${SITE_NAME}. يرجى المحاولة لاحقاً.`,
+      url: `${SITE_URL}/track?id=${Number(id)}`,
+      type: 'website',
+      status: 503,
+      extraHeaders: { 'Retry-After': '300', 'Cache-Control': 'private, no-store' },
+    });
   }
   const [track] = rows;
   if (!track) {
@@ -100,7 +109,7 @@ async function trackPage({ request, next }) {
   // People search by a line of the poem, so lead with its opening words when there are any
   const opening = lyrics.replace(/\s+/g, ' ').slice(0, 110);
   const description = opening ? `${opening}${lyrics.length > 110 ? '…' : ''} — ${about} ${listen}` : `${about} ${listen}`;
-  const title = trackTitle({ name, artist, album, year, category, duration });
+  const title = trackTitle({ name, artist, album, occasion, year, category, duration });
 
   const content = trackContent({
     name, artist, reciterId: pageId, category, categorySlug: catSlug, album, duration,

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { categorySlug } from '../../cloudflare/seo.js';
 import { arabicDate, isoDuration, reciterContent, trackAbout, trackContent, trackTitle } from '../../cloudflare/seo-pages.js';
+import { onRequestGet as exploreGet } from '../../functions/explore.js';
 import { onRequestGet as radioGet } from '../../functions/radio.js';
 import { onRequestGet as reciterGet } from '../../functions/reciter.js';
 import { onRequestGet as sitemapGet } from '../../functions/sitemap.xml.js';
@@ -86,6 +87,12 @@ test('trackTitleDistinguishesSameNameAndReciterTracks', () => {
     album: 'عرس الشهادة', year: '1446', category: 'قصائد حسينية', duration: '4:05',
   });
   assert.equal(diffAlbum, 'يوم الحرب (إصدار عرس الشهادة 1446) - محمد حجيرات | صوت الأحزان');
+
+  const withOccasion = trackTitle({
+    name: 'يا حسين', artist: 'باسم الكربلائي',
+    album: '', occasion: 'ليلة العاشر', year: '1446', category: 'قصائد حسينية', duration: '6:10',
+  });
+  assert.equal(withOccasion, 'يا حسين (قصائد حسينية، ليلة العاشر، 1446، 6:10) - باسم الكربلائي | صوت الأحزان');
 });
 
 test('categorySlugMapsEnglishAndArabicValues', () => {
@@ -108,41 +115,14 @@ test('trackContentLinksCategoryAndIncludesLyricsAndDuration', () => {
   assert.match(html, /كلمات القصيدة[\s\S]*يا دمع عيني/);
 });
 
-// Lightweight HTMLRewriter mock to verify functions/radio.js head tags in Node tests
-class MockHTMLRewriter {
-  constructor() { this.handlers = []; }
-  on(selector, handler) { this.handlers.push([selector, handler]); return this; }
-  transform(response) {
-    const self = this;
-    return {
-      status: response.status,
-      statusText: response.statusText,
-      headers: response.headers,
-      async text() {
-        let html = await response.text();
-        for (const [sel, h] of self.handlers) {
-          if (sel === 'link[rel="canonical"]' && h.element) {
-            html = html.replace(/<link\b[^>]*rel="canonical"[^>]*\/?>/gi, '');
-          } else if (sel === 'meta[name="robots"]' && h.element) {
-            html = html.replace(/<meta\b[^>]*name="robots"[^>]*\/?>/gi, '');
-          } else if (sel === 'head' && h.element) {
-            let appended = '';
-            h.element({ append(chunk) { appended += chunk; } });
-            html = html.replace('</head>', `${appended}</head>`);
-          }
-        }
-        return html;
-      },
-      get body() { return null; },
-    };
-  }
-}
-
-test('radioFunctionCanonicalizesAndNoindexesIdsQueries', async () => {
-  const prev = globalThis.HTMLRewriter;
-  globalThis.HTMLRewriter = MockHTMLRewriter;
+test('radioFunctionCanonicalizesIdsQueriesWithoutNoindex', async () => {
+  const baseHtml =
+    '<html><head><title>الراديو</title>' +
+    '<link rel="canonical" href="https://web.soutalahzan.com/radio"/>' +
+    '<meta property="og:url" content="https://web.soutalahzan.com/radio"/>' +
+    '</head><body></body></html>';
+  const restoreRewriter = installHeadAndSlotRewriter(baseHtml);
   try {
-    const baseHtml = '<html><head><title>الراديو</title><link rel="canonical" href="https://web.soutalahzan.com/radio"/></head><body></body></html>';
     const next = async () => new Response(baseHtml, { headers: { 'content-type': 'text/html; charset=utf-8' } });
 
     const cleanRes = await radioGet({ request: new Request('https://web.soutalahzan.com/radio'), next });
@@ -150,34 +130,20 @@ test('radioFunctionCanonicalizesAndNoindexesIdsQueries', async () => {
     assert.equal(cleanRes.headers.get('x-robots-tag'), null);
     assert.equal((cleanHtml.match(/rel="canonical"/g) || []).length, 1);
     assert.match(cleanHtml, /<link rel="canonical" href="https:\/\/web\.soutalahzan\.com\/radio">/);
+    assert.match(cleanHtml, /<meta property="og:url" content="https:\/\/web\.soutalahzan\.com\/radio">/);
     assert.doesNotMatch(cleanHtml, /noindex/);
 
     const idsRes = await radioGet({ request: new Request('https://web.soutalahzan.com/radio?ids=2,14'), next });
-    assert.equal(idsRes.headers.get('x-robots-tag'), 'noindex, follow');
-    // Mock response body is null only in our mock; re-verify head injection via a real Response body test
-    const headBuf = [];
-    globalThis.HTMLRewriter = class extends MockHTMLRewriter {
-      transform(response) {
-        const t = super.transform(response);
-        const origText = t.text.bind(t);
-        // Preserve transformed HTML in Response body for new Response(transformed.body, ...)
-        let out = baseHtml;
-        for (const [sel, h] of this.handlers) {
-          if (sel === 'link[rel="canonical"]') out = out.replace(/<link\b[^>]*rel="canonical"[^>]*\/?>/gi, '');
-          else if (sel === 'meta[name="robots"]') out = out.replace(/<meta\b[^>]*name="robots"[^>]*\/?>/gi, '');
-          else if (sel === 'head') h.element({ append(chunk) { out = out.replace('</head>', `${chunk}</head>`); headBuf.push(chunk); } });
-        }
-        return new Response(out, { status: response.status, headers: response.headers });
-      }
-    };
-    const idsRes2 = await radioGet({ request: new Request('https://web.soutalahzan.com/radio?ids=2,14'), next });
-    const idsHtml = await idsRes2.text();
-    assert.equal(idsRes2.headers.get('x-robots-tag'), 'noindex, follow');
+    const idsHtml = await idsRes.text();
+    assert.equal(idsRes.status, 200);
+    assert.equal(idsRes.headers.get('x-robots-tag'), null);
     assert.match(idsHtml, /<link rel="canonical" href="https:\/\/web\.soutalahzan\.com\/radio">/);
-    assert.match(idsHtml, /<meta name="robots" content="noindex, follow">/);
+    assert.match(idsHtml, /<meta property="og:url" content="https:\/\/web\.soutalahzan\.com\/radio">/);
     assert.equal((idsHtml.match(/rel="canonical"/g) || []).length, 1);
+    assert.equal((idsHtml.match(/property="og:url"/g) || []).length, 1);
+    assert.doesNotMatch(idsHtml, /noindex/);
   } finally {
-    globalThis.HTMLRewriter = prev;
+    restoreRewriter();
   }
 });
 
@@ -194,6 +160,7 @@ function installHeadAndSlotRewriter(baseHtml) {
         else if (sel === 'meta[name="description"]') out = out.replace(/<meta\b[^>]*name="description"[^>]*\/?>/gi, '');
         else if (sel === 'link[rel="canonical"]') out = out.replace(/<link\b[^>]*rel="canonical"[^>]*\/?>/gi, '');
         else if (sel === 'meta[name="robots"]') out = out.replace(/<meta\b[^>]*name="robots"[^>]*\/?>/gi, '');
+        else if (sel === 'meta[property="og:url"]') out = out.replace(/<meta\b[^>]*property="og:url"[^>]*\/?>/gi, '');
         else if (sel === 'meta[property^="og:"]') out = out.replace(/<meta\b[^>]*property="og:[^"]*"[^>]*\/?>/gi, '');
         else if (sel === 'meta[name^="twitter:"]') out = out.replace(/<meta\b[^>]*name="twitter:[^"]*"[^>]*\/?>/gi, '');
         else if (sel === 'head') h.element({ append(chunk) { out = out.replace('</head>', `${chunk}</head>`); } });
@@ -288,13 +255,73 @@ test('reciterFunctionHandlesAlbumFilterWithout404AndCanonicalizesToReciter', asy
 
     const rAlbum = await reciterGet({ request: new Request('https://web.soutalahzan.com/reciter?id=14&album=%D8%BA%D9%8A%D8%B1-%D9%85%D9%88%D8%AC%D9%88%D8%AF'), next });
     assert.equal(rAlbum.status, 200);
-    assert.equal(rAlbum.headers.get('x-robots-tag'), 'noindex, follow');
+    assert.equal(rAlbum.headers.get('x-robots-tag'), null);
     const hAlbum = await rAlbum.text();
     assert.match(hAlbum, /<link rel="canonical" href="https:\/\/web\.soutalahzan\.com\/reciter\?id=14">/);
-    assert.match(hAlbum, /<meta name="robots" content="noindex, follow">/);
+    assert.doesNotMatch(hAlbum, /noindex/);
     assert.match(hAlbum, /"BreadcrumbList"/);
   } finally {
     globalThis.fetch = prevFetch;
+    restoreRewriter();
+  }
+});
+
+test('trackAndReciterReturn503WithCanonicalWhenSupabaseFails', async () => {
+  const baseHtml = '<html><head></head><body><div data-seo-slot="track">جاري التحميل...</div></body></html>';
+  const restoreRewriter = installHeadAndSlotRewriter(baseHtml);
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error('Supabase timeout'); };
+
+  try {
+    const next = async () => new Response(baseHtml, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+
+    const tr = await trackGet({ request: new Request('https://web.soutalahzan.com/track?id=0021009'), next });
+    assert.equal(tr.status, 503);
+    assert.equal(tr.headers.get('retry-after'), '300');
+    assert.equal(tr.headers.get('cache-control'), 'private, no-store');
+    assert.equal(tr.headers.get('x-robots-tag'), null);
+    const th = await tr.text();
+    assert.match(th, /<link rel="canonical" href="https:\/\/web\.soutalahzan\.com\/track\?id=21009">/);
+    assert.doesNotMatch(th, /noindex/);
+
+    const rr = await reciterGet({ request: new Request('https://web.soutalahzan.com/reciter?id=14'), next });
+    assert.equal(rr.status, 503);
+    assert.equal(rr.headers.get('retry-after'), '300');
+    assert.equal(rr.headers.get('cache-control'), 'private, no-store');
+    assert.equal(rr.headers.get('x-robots-tag'), null);
+    const rh = await rr.text();
+    assert.match(rh, /<link rel="canonical" href="https:\/\/web\.soutalahzan\.com\/reciter\?id=14">/);
+    assert.doesNotMatch(rh, /noindex/);
+  } finally {
+    globalThis.fetch = prevFetch;
+    restoreRewriter();
+  }
+});
+
+test('exploreFunctionSetsPerTypeCanonicalOgUrlAndContent', async () => {
+  const baseHtml = '<html><head><title>استكشف</title><meta property="og:url" content="https://web.soutalahzan.com"/></head><body><div data-seo-slot="explore"></div></body></html>';
+  const restoreRewriter = installHeadAndSlotRewriter(baseHtml);
+  try {
+    const next = async () => new Response(baseHtml, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+
+    const cases = [
+      ['/explore', 'https://web.soutalahzan.com/explore?type=recent', 'أحدث الإصدارات | صوت الأحزان'],
+      ['/explore?type=recent&utm_source=x', 'https://web.soutalahzan.com/explore?type=recent', 'أحدث الإصدارات | صوت الأحزان'],
+      ['/explore?type=popular', 'https://web.soutalahzan.com/explore?type=popular', 'الأكثر استماعاً | صوت الأحزان'],
+      ['/explore?type=reciters', 'https://web.soutalahzan.com/explore?type=reciters', 'كل الرواديد | صوت الأحزان'],
+      ['/explore?type=unknown', 'https://web.soutalahzan.com/explore?type=recent', 'أحدث الإصدارات | صوت الأحزان'],
+    ];
+    for (const [path, canonical, expectedTitle] of cases) {
+      const res = await exploreGet({ request: new Request(`https://web.soutalahzan.com${path}`), next });
+      assert.equal(res.status, 200, path);
+      const html = await res.text();
+      assert.ok(html.includes(`<title>${expectedTitle}</title>`), `${path} title`);
+      assert.ok(html.includes(`<link rel="canonical" href="${canonical}">`), `${path} canonical`);
+      assert.ok(html.includes(`<meta property="og:url" content="${canonical}">`), `${path} og:url`);
+      assert.match(html, /"BreadcrumbList"/, path);
+      assert.match(html, /<h1[^>]*>/, path);
+    }
+  } finally {
     restoreRewriter();
   }
 });
@@ -378,8 +405,31 @@ test('robotsAndRadioStaticExportMatchSeoRules', { skip: !existsSync(new URL('../
   const radioHtml = readFileSync(new URL('out/radio.html', root), 'utf8');
   assert.ok(radioHtml.includes('<link rel="canonical" href="https://web.soutalahzan.com/radio"/>'));
 
-  for (const p of ['settings', 'account', 'profile']) {
+  const exploreHtml = readFileSync(new URL('out/explore.html', root), 'utf8');
+  assert.ok(exploreHtml.includes('<link rel="canonical" href="https://web.soutalahzan.com/explore?type=recent"/>'));
+  assert.ok(exploreHtml.includes('<meta property="og:url" content="https://web.soutalahzan.com/explore?type=recent"/>'));
+
+  // No page hides its main SSR content or [data-seo-slot] inside <div hidden id="S:0">
+  for (const [file, slot] of [['out/track.html', 'data-seo-slot="track"'], ['out/reciter.html', 'data-seo-slot="reciter"'], ['out/explore.html', 'data-seo-slot="explore"']]) {
+    const html = readFileSync(new URL(file, root), 'utf8');
+    assert.doesNotMatch(html, /<div hidden id="S:0">/, `${file} must not hide content in streaming slot`);
+    assert.match(html, new RegExp(`<main class="main-content">[\\s\\S]*${slot}[\\s\\S]*<\\/main>`), `${file} ${slot} inside <main>`);
+  }
+  for (const file of ['out/index.html', 'out/about.html']) {
+    const html = readFileSync(new URL(file, root), 'utf8');
+    assert.doesNotMatch(html, /<div hidden id="S:0">/, `${file} must not hide content in streaming slot`);
+  }
+
+  // /category/afrah is noindex, follow (combined shelf excluded from sitemap); primary categories remain indexable
+  const afrahHtml = readFileSync(new URL('out/category/afrah.html', root), 'utf8');
+  assert.match(afrahHtml, /name="robots" content="noindex, follow"/);
+  const poemsHtml = readFileSync(new URL('out/category/hussainiya_poems.html', root), 'utf8');
+  assert.doesNotMatch(poemsHtml, /noindex/);
+
+  // Service pages carry noindex, follow and their own og:url (never leaking homepage og:url)
+  for (const p of ['settings', 'account', 'profile', 'search', 'playlists', 'upload']) {
     const html = readFileSync(new URL(`out/${p}.html`, root), 'utf8');
     assert.match(html, /name="robots" content="noindex, follow"/, p);
+    assert.ok(html.includes(`<meta property="og:url" content="https://web.soutalahzan.com/${p}"/>`), `${p} og:url`);
   }
 });

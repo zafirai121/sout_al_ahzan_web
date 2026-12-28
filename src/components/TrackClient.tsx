@@ -101,7 +101,7 @@ export default function TrackClient() {
     const key = `${id}\u0001${attempt}`;
     const setState = (next: State) => setRead({ readFor: key, state: next, related: NO_RELATED });
     (async () => {
-      const { data: row, error } = await supabase.from('audio_library').select(`${COLUMNS},lyrics,occasion,year,location`).eq('id', id).maybeSingle();
+      const { data: row, error } = await supabase.from('audio_library').select(`${COLUMNS},created_at,lyrics,occasion,year,location`).eq('id', id).maybeSingle();
       if (error) throw error;
       if (!live) return;
       if (!row) return setState({ status: 'missing' });
@@ -126,6 +126,7 @@ export default function TrackClient() {
     const name = track.title.trim();
     const artist = track.artist.trim();
     const album = typeof row.album === 'string' ? row.album.trim() : '';
+    const occasion = typeof row.occasion === 'string' ? row.occasion.trim() : '';
     const year = typeof row.year === 'string' ? row.year.trim() : '';
     const cat = CATEGORY_LIST.find(c => c.id === categoryCode(row.category))?.title ?? '';
     const dur = formatDuration(track.duration);
@@ -136,7 +137,7 @@ export default function TrackClient() {
       else if (year) qualifier = `إصدار ${year}`;
       else qualifier = duration ? `إصدار ${album}، ${duration}` : `إصدار ${album}`;
     } else {
-      const parts = [cat, duration].filter(Boolean);
+      const parts = [cat, occasion, year, duration].filter(Boolean);
       if (parts.length) qualifier = parts.join('، ');
     }
     const head = qualifier ? `${name} (${qualifier})` : name;
@@ -218,13 +219,52 @@ export default function TrackClient() {
   const code = categoryCode(row.category);
   const category = CATEGORY_LIST.find(c => c.id === code);
   const album = typeof row.album === 'string' ? row.album.trim() : '';
+  const occasion = typeof row.occasion === 'string' ? row.occasion.trim() : '';
+  const year = typeof row.year === 'string' ? row.year.trim() : '';
+  const location = typeof row.location === 'string' ? row.location.trim() : '';
+  const createdAt = typeof row.created_at === 'string' ? row.created_at : '';
+  const addedDate = (() => {
+    const d = createdAt ? new Date(createdAt) : null;
+    if (!d || Number.isNaN(d.getTime())) return '';
+    return new Intl.DateTimeFormat('ar-u-nu-latn', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(d);
+  })();
   const duration = formatDuration(row.duration);
   const listens = Number(row.listen_count) || 0;
   const upNext = queue.slice(1, 6);
   const releaseRest = related.release.filter(r => String(r.id) !== track.id);
+  const aboutSummary = (() => {
+    let text = `«${track.title}»`;
+    if (category) text += `، من ${category.title}`;
+    if (track.artist) text += `، بصوت ${track.artist}`;
+    if (album) text += `، من إصدار «${album}»`;
+    if (occasion) text += `، في ${occasion}`;
+    if (year) text += `، سنة ${year}`;
+    if (location) text += `، ${location}`;
+    if (duration && duration !== '0:00') text += `، بمدة ${duration}`;
+    text += '.';
+    if (addedDate) text += ` أُضيف إلى المكتبة في ${addedDate}.`;
+    return `${text} استمع إليه بجودة عالية على منصة صوت الأحزان.`;
+  })();
 
   return (
     <div className="content-inner track-page">
+      <nav className="track-breadcrumb" aria-label="مسار الصفحة">
+        <Link href="/" prefetch={false}>الرئيسية</Link>
+        {category ? (
+          <>
+            <span aria-hidden="true">›</span>
+            <Link href={`/category/${category.id}`} prefetch={false}>{category.title}</Link>
+          </>
+        ) : null}
+        {track.artist ? (
+          <>
+            <span aria-hidden="true">›</span>
+            <Link href={reciterHref} prefetch={false}>{track.artist}</Link>
+          </>
+        ) : null}
+        <span aria-hidden="true">›</span>
+        <span aria-current="page">{track.title}</span>
+      </nav>
       <div className="hero-frame">
       <section className="track-hero" aria-labelledby="track-title" style={{ '--hero-tint': category?.color, ...paletteStyle(palette) } as React.CSSProperties}>
         <div className="track-hero-main">
@@ -246,9 +286,13 @@ export default function TrackClient() {
                   ? <Link href={`/reciter?id=${reciterId}&album=${encodeURIComponent(album)}`} prefetch={false}>{album}</Link>
                   : <span>{album}</span>
               ) : null}
+              {occasion ? <span>{occasion}</span> : null}
+              {year ? <span>{year}</span> : null}
+              {location ? <span>{location}</span> : null}
               {duration ? <span>{duration}</span> : null}
               {listens > 0 ? <span>{countOf(listens, LISTENS)}</span> : null}
             </p>
+            <p className="track-about">{aboutSummary}</p>
           </div>
           <div className="track-actions">
             <button type="button" className="btn-gold" onClick={play} disabled={!track.audioUrl}>

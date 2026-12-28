@@ -41,7 +41,7 @@ console.log(`the key as served here: ${served}`);
 const since = MODE === 'all' ? null : new Date(Date.now() - 2 * 24 * 3600 * 1000).toISOString();
 const [tracks, reciters] = await Promise.all([ids('audio_library', since), ids('reciters', since)]);
 const urls = [
-  ...(MODE === 'all' ? [`${SITE}/`, `${SITE}/explore`, `${SITE}/recent`] : []),
+  ...(MODE === 'all' ? [`${SITE}/`, `${SITE}/explore?type=recent`, `${SITE}/explore?type=popular`, `${SITE}/explore?type=reciters`, `${SITE}/radio`] : []),
   ...reciters.map((id) => `${SITE}/reciter?id=${id}`),
   ...tracks.map((id) => `${SITE}/track?id=${id}`),
 ];

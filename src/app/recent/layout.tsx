@@ -7,6 +7,8 @@ export const metadata: Metadata = {
   title: 'أحدث الإصدارات | صوت الأحزان',
   alternates: { canonical: 'https://web.soutalahzan.com/explore?type=recent' },
   robots: { index: false, follow: true },
+  openGraph: null,
+  twitter: null,
 };
 
 export default function Layout({ children }: { children: React.ReactNode }) {

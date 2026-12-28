@@ -1,8 +1,8 @@
 // /reciter?id=123 — inject the reciter's own title/description/image, and every
 // one of their tracks into the page, release by release (cloudflare/seo-pages.js),
 // as links search engines can follow to each track. Parameterized &album=... views
-// always return 200 for existing reciters with canonical -> /reciter?id=<ID> and
-// noindex, follow so release filters never create duplicate pages or stray 404s.
+// always return 200 for existing reciters with an explicit canonical -> /reciter?id=<ID>
+// (without noindex, avoiding conflicting canonical + noindex signals).
 import { SITE_URL, SITE_NAME, query, isValidId, withSeo } from '../cloudflare/seo.js';
 import { reciterContent } from '../cloudflare/seo-pages.js';
 import { shownTitle } from '../cloudflare/titles.js';
@@ -32,7 +32,6 @@ export async function onRequestGet(context) {
 async function reciterPage({ request, next }) {
   const reqUrl = new URL(request.url);
   const id = reqUrl.searchParams.get('id');
-  const hasAlbumFilter = reqUrl.searchParams.has('album');
 
   // The page, the reciter and their tracks side by side: the id is all they need
   const [response, rows, byId] = await Promise.all([
@@ -55,7 +54,16 @@ async function reciterPage({ request, next }) {
     });
   }
   if (rows === null) {
-    return response;
+    // Transient Supabase failure: return 503 with Retry-After + canonical so search
+    // engines retry later instead of indexing an empty 200 HTML shell without canonical.
+    return withSeo(response, {
+      title: `الخدمة غير متاحة مؤقتاً | ${SITE_NAME}`,
+      description: `تعذّر تحميل بيانات الرادود مؤقتاً في مكتبة ${SITE_NAME}. يرجى المحاولة لاحقاً.`,
+      url: `${SITE_URL}/reciter?id=${Number(id)}`,
+      type: 'website',
+      status: 503,
+      extraHeaders: { 'Retry-After': '300', 'Cache-Control': 'private, no-store' },
+    });
   }
   const [reciter] = rows;
   if (!reciter?.name) {
@@ -104,7 +112,6 @@ async function reciterPage({ request, next }) {
     url,
     image: reciter.image_url,
     type: 'profile',
-    ...(hasAlbumFilter && { robots: 'noindex, follow' }),
     jsonLd: [
       {
         '@context': 'https://schema.org',

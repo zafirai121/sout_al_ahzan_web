@@ -31,10 +31,11 @@ export function arabicDate(value) {
  * title and reciter (e.g. an album edition vs a single upload) never emit
  * identical <title> tags.
  */
-export function trackTitle({ name, artist, album, year, category, duration }) {
+export function trackTitle({ name, artist, album, occasion, year, category, duration }) {
   const cleanName = (name || 'قصيدة').trim();
   const cleanArtist = (artist || '').trim();
   const cleanAlbum = (album || '').trim();
+  const cleanOccasion = (occasion || '').trim();
   const cleanYear = (year || '').trim();
   const cleanCategory = (category || '').trim();
   const cleanDuration = (duration || '').trim();
@@ -51,7 +52,7 @@ export function trackTitle({ name, artist, album, year, category, duration }) {
       qualifier = cleanDuration ? `إصدار ${cleanAlbum}، ${cleanDuration}` : `إصدار ${cleanAlbum}`;
     }
   } else {
-    const parts = [cleanCategory, cleanDuration].filter(Boolean);
+    const parts = [cleanCategory, cleanOccasion, cleanYear, cleanDuration].filter(Boolean);
     if (parts.length) qualifier = parts.join('، ');
   }
 
