@@ -13,7 +13,7 @@
 //   eye sees it (luminance), so a yellow is darkened more than a blue.
 
 import { useEffect, useState } from 'react';
-import { thumb } from '@/utils/image';
+import { COVER_PLACEHOLDER, thumb } from '@/utils/image';
 
 export type Palette = { main: string; accent: string };
 
@@ -115,9 +115,11 @@ const known = new Map<string, Palette | null>();
 
 /**
  * The palette of the picture at `url`, once read (null before, or when it
- * can't be: a picture from a site that doesn't allow reading it).
+ * can't be: a picture from a site that doesn't allow reading it). The
+ * placeholder is no picture and has no colour to give.
  */
-export function usePalette(url: string | null | undefined): Palette | null {
+export function usePalette(picture: string | null | undefined): Palette | null {
+  const url = picture === COVER_PLACEHOLDER ? null : picture;
   // The last palette read: shown while the next picture's is worked out (a
   // picture read before is known at once, below; no picture, none)
   const [palette, setPalette] = useState<Palette | null>(() => (url ? known.get(url) ?? null : null));

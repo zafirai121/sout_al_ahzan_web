@@ -46,6 +46,10 @@
   animation: cat-fade-in 0.3s ease;
 }
 
+/* No photo: a small tile without the ring or the shadow, here and among the reciters */
+.category-hero-cover:has(img[src*='cover-placeholder']) { width: 112px; height: 112px; box-shadow: none; }
+.category-reciter-avatar:has(img[src*='cover-placeholder']) { box-shadow: none; }
+
 @keyframes cat-fade-in {
   from { opacity: 0.35; transform: scale(1.03); }
   to { opacity: 1; transform: scale(1); }

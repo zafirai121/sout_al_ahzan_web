@@ -782,13 +782,18 @@ button {
   mask-composite: intersect;
 }
 
-/* Every picture on the site is a cover or a reciter's photo: until it has
-   come (or when there is none), show an editorial dark-gold studio surface */
-img {
-  background:
-    url('/cover-mark.svg') center / 68% no-repeat,
-    radial-gradient(circle at 30% 25%, rgba(222, 190, 79, 0.12), transparent 62%),
-    linear-gradient(145deg, #252320 0%, #171619 100%);
+/* Every picture on the site is a cover or a reciter's photo: plain black until
+   it has come. Where there is none, or it can't load, /cover-placeholder.svg
+   stands in for it (utils/image.ts): a small white microphone on black, drawn
+   no larger than its own size in a large place, with no shadow around it,
+   whatever the place gives its pictures (hence !important). Known by its
+   address, since the page's script puts it on a picture that failed. */
+img { background: #000; }
+img:not([src]) { background: #000 url('/cover-placeholder.svg') center / min(100%, 120px) no-repeat; }
+img[src*='cover-placeholder'] {
+  background: #000 !important;
+  object-fit: scale-down !important;
+  box-shadow: none !important;
 }
 
 /* Shared buttons: gold for the main action (as in the Android app), outline for the rest */

@@ -83,6 +83,8 @@
   background: var(--bg-highlight);
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
 }
+/* No cover: a small tile, not a large empty square */
+.track-cover[src*='cover-placeholder'] { width: 96px; }
 .track-hero-text {
   display: flex;
   flex-direction: column;

@@ -100,27 +100,28 @@ export default function ContextBar() {
         </button>
       </header>
 
-      <Link href={trackHref} prefetch={false} className="panel-cover" tabIndex={-1} aria-hidden="true">
-        <img src={thumb(currentTrack.imageUrl || '/cover-placeholder.svg', 640)} alt="" width={320} height={320} loading="lazy" decoding="async" />
-      </Link>
-
-      <div className="panel-now">
-        <div className="panel-now-text">
-          <Link href={trackHref} prefetch={false} className="panel-now-title">{currentTrack.title}</Link>
-          {currentTrack.reciterId
-            ? <Link href={`/reciter?id=${currentTrack.reciterId}`} prefetch={false} className="panel-now-artist">{currentTrack.artist}</Link>
-            : <span className="panel-now-artist">{currentTrack.artist}</span>}
+      <div className="panel-top">
+        <Link href={trackHref} prefetch={false} className="panel-cover" tabIndex={-1} aria-hidden="true">
+          <img src={thumb(currentTrack.imageUrl || '/cover-placeholder.svg', 640)} alt="" width={320} height={320} loading="lazy" decoding="async" />
+        </Link>
+        <div className="panel-now">
+          <div className="panel-now-text">
+            <Link href={trackHref} prefetch={false} className="panel-now-title">{currentTrack.title}</Link>
+            {currentTrack.reciterId
+              ? <Link href={`/reciter?id=${currentTrack.reciterId}`} prefetch={false} className="panel-now-artist">{currentTrack.artist}</Link>
+              : <span className="panel-now-artist">{currentTrack.artist}</span>}
+          </div>
+          <button
+            type="button"
+            className={`panel-like${liked ? ' is-on' : ''}`}
+            onClick={() => toggleLike(currentTrack)}
+            aria-pressed={liked}
+            aria-label={liked ? 'إزالة من المفضلة' : 'أضف إلى المفضلة'}
+            title={liked ? 'إزالة من المفضلة' : 'أضف إلى المفضلة'}
+          >
+            <Heart size={22} fill={liked ? 'currentColor' : 'none'} />
+          </button>
         </div>
-        <button
-          type="button"
-          className={`panel-like${liked ? ' is-on' : ''}`}
-          onClick={() => toggleLike(currentTrack)}
-          aria-pressed={liked}
-          aria-label={liked ? 'إزالة من المفضلة' : 'أضف إلى المفضلة'}
-          title={liked ? 'إزالة من المفضلة' : 'أضف إلى المفضلة'}
-        >
-          <Heart size={22} fill={liked ? 'currentColor' : 'none'} />
-        </button>
       </div>
 
       {extras ? (

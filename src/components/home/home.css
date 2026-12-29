@@ -180,6 +180,7 @@
   background: var(--bg-highlight);
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.34), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
 }
+.home-card-cover:has(img[src*='cover-placeholder']) { box-shadow: none; }
 .home-card-cover a { display: block; width: 100%; height: 100%; }
 .home-card-cover img {
   width: 100%;
@@ -467,6 +468,7 @@ a.home-recent-sub:hover { color: var(--text-bright); text-decoration: underline;
   object-fit: cover;
   box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
 }
+.home-spotlight-who img[src*='cover-placeholder'] { width: 96px; }
 .home-spotlight-text {
   display: flex;
   flex-direction: column;

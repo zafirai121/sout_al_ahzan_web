@@ -10,7 +10,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { usePlaylists, Playlist, PlaylistFolder } from '@/context/PlaylistContext';
 import { usePlayer } from '@/context/PlayerContext';
-import { thumb } from '@/utils/image';
+import { COVER_PLACEHOLDER, thumb } from '@/utils/image';
 import { countOf, PLAYLISTS, TRACKS } from '@/utils/plural';
 import { useRecentReciters } from '@/utils/recent_reciters';
 import { useStoredText } from '@/utils/browser_value';
@@ -34,7 +34,6 @@ import {
   ListMusic,
   Maximize2,
   Minimize2,
-  Music,
   PanelRightOpen,
   Pencil,
   Pin,
@@ -1083,11 +1082,7 @@ export default function SideBar() {
                           <Link href={`/reciter?id=${r.id}`} prefetch={false} className="lib-row" title={r.name}>
                             {!isCompactList ? (
                               <span className="lib-cover is-round">
-                                {r.image_url ? (
-                                  <img src={thumb(r.image_url, isGrid ? 240 : 96)} alt="" loading="lazy" />
-                                ) : (
-                                  <UserRound size={22} />
-                                )}
+                                <img src={thumb(r.image_url || COVER_PLACEHOLDER, isGrid ? 240 : 96)} alt="" loading="lazy" />
                               </span>
                             ) : null}
                             {!isCollapsed ? (
@@ -1129,11 +1124,7 @@ export default function SideBar() {
                       <Link href={`/track?id=${t.id}`} prefetch={false} className="lib-row" title={t.title}>
                         {!isCompactList ? (
                           <span className="lib-cover">
-                            {t.imageUrl ? (
-                              <img src={thumb(t.imageUrl, isGrid ? 240 : 96)} alt="" loading="lazy" />
-                            ) : (
-                              <Music size={22} />
-                            )}
+                            <img src={thumb(t.imageUrl || COVER_PLACEHOLDER, isGrid ? 240 : 96)} alt="" loading="lazy" />
                           </span>
                         ) : null}
                         {!isCollapsed ? (

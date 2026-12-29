@@ -31,6 +31,8 @@
 }
 .panel-close:hover { color: var(--text-bright); background: var(--bg-highlight); }
 
+/* The cover, and under it the title and the heart */
+.panel-top { flex: none; display: flex; flex-direction: column; gap: 16px; }
 .panel-cover {
   display: block;
   flex: none;
@@ -64,6 +66,17 @@
 .panel-now-artist { font-size: var(--text-md); color: var(--text-base); }
 .panel-now-title:hover,
 .panel-now-artist:hover { text-decoration: underline; color: var(--text-bright); }
+/* No cover (or it can't load): no large empty square, a small tile with the
+   heart across from it, the title under them across the whole width */
+.panel-top:has(img[src*='cover-placeholder']) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+.panel-top:has(img[src*='cover-placeholder']) .panel-cover { width: 64px; box-shadow: none; }
+.panel-top:has(img[src*='cover-placeholder']) .panel-now { display: contents; }
+.panel-top:has(img[src*='cover-placeholder']) .panel-now-text { grid-area: 2 / 1 / auto / -1; }
 .panel-like {
   flex: none;
   width: 40px;
@@ -177,6 +190,28 @@
   line-height: 1.8;
   color: rgba(255, 255, 255, 0.8);
 }
+
+/* No photo (or it can't load): no band across the top; the heading, then a
+   small round tile beside the name and the numbers */
+.panel-about:has(img[src*='cover-placeholder']) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  padding: 14px 14px 16px;
+}
+.panel-about:has(img[src*='cover-placeholder']) .panel-about-photo,
+.panel-about:has(img[src*='cover-placeholder']) .panel-about-body { display: contents; }
+.panel-about:has(img[src*='cover-placeholder']) .panel-about-photo::after { content: none; }
+.panel-about:has(img[src*='cover-placeholder']) .panel-about-label {
+  position: static;
+  grid-area: 1 / 1 / auto / -1;
+  margin-bottom: 6px;
+  text-shadow: none;
+}
+.panel-about:has(img[src*='cover-placeholder']) .panel-about-photo img { grid-area: 2 / 1 / span 2 / auto; width: 48px; height: 48px; border-radius: 50%; }
+.panel-about:has(img[src*='cover-placeholder']) .panel-about-name { grid-area: 2 / 2; align-self: end; }
+.panel-about:has(img[src*='cover-placeholder']) .panel-about-numbers { grid-area: 3 / 2; align-self: start; }
+.panel-about:has(img[src*='cover-placeholder']) .panel-about-text { grid-area: 4 / 1 / auto / -1; }
 
 /* ---------- Credits: each name over what they did ---------- */
 .panel-credits { list-style: none; display: flex; flex-direction: column; gap: 14px; }

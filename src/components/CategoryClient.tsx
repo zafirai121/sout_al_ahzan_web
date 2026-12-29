@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { usePlayer } from '@/context/PlayerContext';
 import { supabase } from '@/lib/supabase';
 import { getTrackData } from '@/utils/data_mapper';
-import { thumb } from '@/utils/image';
+import { COVER_PLACEHOLDER, thumb } from '@/utils/image';
 import { paletteStyle, usePalette } from '@/utils/palette';
 import TrackRows from './TrackRows';
 import { Shelf, TrackCard } from '@/components/home/HomeParts';
@@ -299,11 +299,7 @@ export default function CategoryClient({ params }: { params: Promise<{ id: strin
                     onClick={() => setSelectedReciterId(rid)}
                   >
                     <span className="category-reciter-avatar">
-                      {r.image_url ? (
-                        <img src={thumb(r.image_url, 240)} alt="" width={88} height={88} loading="lazy" decoding="async" />
-                      ) : (
-                        <UserRound size={32} />
-                      )}
+                      <img src={thumb(r.image_url || COVER_PLACEHOLDER, 240)} alt="" width={88} height={88} loading="lazy" decoding="async" />
                     </span>
                     <span className="category-reciter-name">{r.name}</span>
                   </button>

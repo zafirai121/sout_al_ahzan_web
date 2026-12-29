@@ -24,6 +24,12 @@
 .radio-cover .is-side { width: 40%; height: 40%; z-index: 1; opacity: 0.9; }
 .radio-cover .is-side-1 { transform: translate(-105%, -50%); }
 .radio-cover .is-side-2 { transform: translate(5%, -50%); }
+/* The first of them has no photo: their round tile alone, no square behind it,
+   and none of the others who have no photo either */
+.radio-cover:has(> .is-main[src*='cover-placeholder']) { width: 96px; background: none; box-shadow: none; }
+.radio-cover:has(> .is-main[src*='cover-placeholder']) .is-main { width: 100%; height: 100%; }
+.radio-cover .is-side[src*='cover-placeholder'],
+.radio-cover:has(> .is-main[src*='cover-placeholder']) .is-side { display: none; }
 
 /* A station's card: the reciter's round photo with "راديو" on it */
 .radio-card-photo { position: relative; display: block; width: 100%; }

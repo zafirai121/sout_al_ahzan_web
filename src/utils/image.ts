@@ -8,7 +8,7 @@
 // (functions/api/thumbs.js and the thumbs workflow: WebP, shorter side 640 px),
 // and the pages show that copy, sized by their CSS and loaded lazily. A cover
 // without one yet, or from elsewhere, is shown as stored; one that can't load
-// at all shows the apps' placeholder: the microphone on dark grey (see
+// at all shows a placeholder: a small white microphone on black (see
 // COVER_FALLBACK_SCRIPT). (tests: scripts/site/images.test.mjs)
 
 const OWN = 'https://soutalahzan.com/';
@@ -25,7 +25,7 @@ const SMALL_QUERY = '?v=1';
 // the cover inside it is shown instead, so nothing is resized on request
 const RESIZE_LINK = /^https:\/\/soutalahzan\.com\/cdn-cgi\/image\/[^/]+\/(.+)$/;
 
-/** What a missing or unloadable cover shows (as in the phone apps). */
+/** What a missing or unloadable cover shows (its look: globals.css, by this address). */
 export const COVER_PLACEHOLDER = '/cover-placeholder.svg';
 
 // Where browsers kept the covers Cloudflare refused this month: no longer used, cleared
