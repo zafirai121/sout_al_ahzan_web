@@ -55,6 +55,7 @@ export const KEEP_VERSIONS = 3; // of each file, the newest kept in the bucket; 
 export const IMMUTABLE = 'public, max-age=31536000, immutable';
 export const POINTER_CACHE = 'public, max-age=60';
 export const JSON_TYPE = 'application/json; charset=utf-8';
+export const XML_TYPE = 'application/xml; charset=utf-8';
 
 const FILE_NAME = /^(?:(tracks|reciters|pages)-([0-9a-f]{16})\.json|(sitemap)-([0-9a-f]{16})\.xml)$/;
 const SHA = /^[0-9a-f]{64}$/;

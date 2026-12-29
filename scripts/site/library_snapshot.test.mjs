@@ -11,8 +11,9 @@ import { join } from 'node:path';
 import {
   TRACK_COLUMNS, MIN_TRACKS, REFRESH_MS, NEW_BEFORE_REBUILD, POINTER_KEY, CHANGED_KEY, PREFIX, IMMUTABLE, POINTER_CACHE,
   checkTracks, checkReciters, contentHash, decide, keepsFiles, checkPointer, changesLibrary, sha256Hex, fileName, fileUrl,
-  oldFiles, KEEP_VERSIONS,
+  oldFiles, parseFileName, KEEP_VERSIONS,
 } from '../../cloudflare/library_snapshot.js';
+import { PAGES_KEY, checkPages, makePages, readyPages } from '../../cloudflare/ready_pages.js';
 
 const root = new URL('../../', import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
@@ -163,9 +164,13 @@ function bucket() {
       objects.set(key, { body, uploaded: opts.uploaded || new Date(), httpMetadata: opts.httpMetadata || {}, customMetadata: opts.customMetadata || {} });
     },
     head: async (key) => meta(key) || null,
-    async get(key) {
+    async get(key, { range } = {}) {
       const m = meta(key);
-      return m ? { ...m, text: async () => new TextDecoder().decode(objects.get(key).body) } : null;
+      if (!m) return null;
+      const all = objects.get(key).body;
+      const body = range ? all.slice(range.offset, range.offset + range.length) : all;
+      const text = async () => new TextDecoder().decode(body);
+      return { ...m, body, text, json: async () => JSON.parse(await text()) };
     },
     list: async ({ prefix = '' } = {}) => ({ objects: [...objects.keys()].filter((k) => k.startsWith(prefix)).map(meta), truncated: false }),
     async delete(keys) { for (const k of [].concat(keys)) objects.delete(k); },
@@ -282,7 +287,7 @@ test('onlyThisRepositorysWorkflowMayAsk', async () => {
   assert.equal((await ask(env, 'GET', { token: await tokenFor({ workflow_ref: 'zafirai121/sout_al_ahzan_web/.github/workflows/library.yml@refs/heads/main' }) })).status, 403);
   assert.equal((await ask(env, 'GET', { token: await tokenFor({ ref: 'refs/heads/feat/x' }) })).status, 403);
   assert.equal((await ask(env, 'POST', { token: await tokenFor({ aud: 'soutalahzan-storage' }), body: '{}' })).status, 403);
-  assert.deepEqual((await ask(env, 'GET')).body, { pointer: null, changed_at: null });
+  assert.deepEqual((await ask(env, 'GET')).body, { pointer: null, changed_at: null, pages: null });
 });
 
 test('aFileIsWrittenOnceUnderItsShaAndNeverReplaced', async () => {
@@ -360,6 +365,34 @@ test('eachTimeThePointerMovesOnlyTheNewestThreeOfEachFileStay', async () => {
   assert.equal(kept('tracks').length, KEEP_VERSIONS);
 });
 
+test('theEdgePagesFilesGoInUnderTheirOwnIndexAndThePointerNeverMoves', async () => {
+  const { r2, env } = siteWorld();
+  const post = (body) => ask(env, 'POST', { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
+  const made = (n) => makePages({ tracks: library(n), reciters: RECITERS, created: null, contentHash: 'a'.repeat(64), checkedAt: iso(Date.now()) });
+  const { index, files } = await made(1200);
+  assert.match((await post({ pages: index })).body.error, /pages: file not written/);
+  for (const f of files) assert.equal((await upload(env, f)).body.stored, true);
+  assert.match((await r2.head(PREFIX + files[1].name)).httpMetadata.contentType, /^application\/xml/);
+  assert.match((await post({ pages: { ...index, count: 3 } })).body.error, /pages: tracks/);
+  assert.match((await post({ pages: { ...index, sitemap: { ...index.sitemap, bytes: 9 } } })).body.error, /sitemap: file differs/);
+  assert.equal(r2.objects.has(PAGES_KEY), false);
+  assert.deepEqual((await post({ pages: { ...index, extra: 'dropped' } })).body, { ok: true, tracks: 1200, removed: 0 });
+  assert.equal('extra' in JSON.parse(await (await r2.get(PAGES_KEY)).text()), false);
+  assert.equal((await ask(env, 'GET')).body.pages.count, 1200);
+  assert.equal((await (await readyPages(env)).track('700')).title, 'قصيدة 700');
+  assert.equal(r2.objects.has(POINTER_KEY), false);
+  // The newest three of each here too; the apps' files are not counted among them, nor removed
+  const apps = await filesFor(library(1300));
+  await upload(env, apps.tracks);
+  for (let i = 1; i <= 4; i++) {
+    const next = await made(1200 + i);
+    for (const f of next.files) await upload(env, f);
+    assert.equal((await post({ pages: next.index })).body.removed, i >= 3 ? 2 : 0);
+  }
+  const kinds = [...r2.objects.keys()].map((k) => parseFileName(k.slice(PREFIX.length))?.kind).filter(Boolean).sort();
+  assert.deepEqual(kinds, ['pages', 'pages', 'pages', 'sitemap', 'sitemap', 'sitemap', 'tracks']);
+});
+
 // ---------- The script, end to end against the endpoint and a database ----------
 
 /** A database answering PostgREST's way, through the script's get() */
@@ -424,7 +457,12 @@ test('aDryRunWritesTheFilesLocallyAndSendsNothing', async () => {
   const { pointer } = await run({ dryRun: dir, get: db.get, now: () => NOW });
   assert.equal(checkPointer(pointer, null, { now: NOW }), null);
   const names = readdirSync(dir).sort();
-  assert.deepEqual(names, ['latest.json', fileName('reciters', pointer.reciters.sha256), fileName('tracks', pointer.tracks.sha256)].sort());
+  const index = JSON.parse(readFileSync(join(dir, 'pages.json')));
+  assert.equal(checkPages(index, NOW), null);
+  assert.deepEqual(names, [
+    'latest.json', fileName('reciters', pointer.reciters.sha256), fileName('tracks', pointer.tracks.sha256),
+    'pages.json', fileName('pages', index.pages.sha256), fileName('sitemap', index.sitemap.sha256),
+  ].sort());
   const body = readFileSync(join(dir, fileName('tracks', pointer.tracks.sha256)));
   assert.equal(await sha256Hex(body), pointer.tracks.sha256);
   const rows = JSON.parse(body);
@@ -494,6 +532,113 @@ test('theWorkflowsRunsMakeTheFilesThenKeepThemUntilNeeded', async () => {
   clock += 10 * 60 * 1000;
   await assert.rejects(run({ get: db.get, now }), /1000 against 1299/);
   assert.equal(JSON.parse(await (await r2.get(POINTER_KEY)).text()).tracks.count, 1299);
+});
+
+/** The workflow's runs against the endpoint itself, the bucket behind it, and the public files; [now] the clock of both */
+function workflowWorld(db, startedAgo = 5 * HOUR) {
+  const { r2, env } = siteWorld();
+  process.env.ACTIONS_ID_TOKEN_REQUEST_URL = 'https://github.test/token?x=1';
+  process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN = 'runner';
+  const world = { r2, env, clock: Date.now() - startedAgo, refuse: null };
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u === `${ISSUER}/.well-known/jwks`) return Response.json(jwks);
+    if (u.startsWith('https://github.test/token')) return Response.json({ value: await tokenFor() });
+    if (u.startsWith('https://soutalahzan.com/')) {
+      const o = r2.objects.get(u.slice('https://soutalahzan.com/'.length));
+      return o ? new Response(o.body ?? o.bytes) : new Response('', { status: 404 });
+    }
+    if (u.startsWith('https://web.soutalahzan.com/api/library-snapshot')) {
+      if (world.refuse?.(u, init)) return Response.json({ error: 'refused here' }, { status: 422 });
+      const body = init.body === undefined ? undefined : Buffer.from(init.body);
+      const request = new Request(u, { method: init.method, headers: { ...init.headers, ...(body && { 'content-length': String(body.length) }) }, body });
+      return HANDLERS[init.method]({ request, env });
+    }
+    throw new Error(`unexpected ${u}`);
+  };
+  world.run = () => run({ get: db.get, now: () => world.clock });
+  world.pages = async () => { const o = await r2.get(PAGES_KEY); return o ? JSON.parse(await o.text()) : null; };
+  world.pointer = async () => JSON.parse(await (await r2.get(POINTER_KEY)).text());
+  return world;
+}
+const manyRows = (n = 1300) => Array.from({ length: n }, (_, i) => dbRow(5000 - i));
+
+test('theRunsMakeTheEdgePagesFilesTooAndKeepThemInStep', async () => {
+  const db = database(manyRows());
+  const w = workflowWorld(db);
+  await w.run();
+  const first = await w.pages();
+  assert.equal(first.content_hash, (await w.pointer()).content_hash);
+  const ready = await readyPages(w.env, w.clock);
+  assert.equal((await ready.track('4500')).created_at, '2026-01-01');
+  assert.equal((await ready.reciter('2')).tracks.length, 1300);
+  // The date it was added is for these files alone, never the apps'
+  const apps = w.r2.objects.get(PREFIX + fileName('tracks', (await w.pointer()).tracks.sha256));
+  assert.equal(Buffer.from(apps.body ?? apps.bytes).toString().includes('created_at'), false);
+
+  // Checked and the same: only the day they were checked moves on
+  await w.r2.put(CHANGED_KEY, JSON.stringify({ at: new Date(w.clock).toISOString() }));
+  w.clock += 10 * 60 * 1000;
+  assert.equal((await w.run()).reason, 'checked');
+  const second = await w.pages();
+  assert.equal(second.pages.sha256, first.pages.sha256);
+  assert.ok(Date.parse(second.checked_at) > Date.parse(first.checked_at));
+
+  // Files that could not be put in place: the apps' are, and the next run makes them again though nothing else changed
+  db.rows = db.rows.filter((r) => r.id !== 4990);
+  w.clock += 10 * 60 * 1000;
+  w.refuse = (u) => u.includes('name=pages-');
+  await assert.rejects(w.run(), /refused here/);
+  assert.equal((await w.pointer()).tracks.count, 1299);
+  assert.equal((await w.pages()).count, 1300);
+  w.refuse = null;
+  w.clock += 10 * 60 * 1000;
+  await w.run();
+  assert.equal((await w.pages()).count, 1299);
+  const reads = db.reads;
+  w.clock += 10 * 60 * 1000;
+  assert.equal((await w.run()).reason, 'up to date');
+  assert.equal(db.reads - reads, 2);
+});
+
+test('theDatabaseRefusing_TheEdgePagesFilesAreMadeFromTheAppsOnes', async () => {
+  const db = database(manyRows());
+  const w = workflowWorld(db, 9 * HOUR);
+  await w.run();
+  // As on the day this is published: the apps' files there, none for the pages, the database refusing
+  for (const k of [...w.r2.objects.keys()]) if (/\/(pages|sitemap)/.test(k)) w.r2.objects.delete(k);
+  const pointer = await w.pointer();
+  const get = db.get;
+  db.get = async () => { throw new Error('database: 402 for audio_library'); };
+  w.clock += 4 * HOUR;
+  await assert.rejects(w.run(), /402/);
+  const index = await w.pages();
+  // As old as the files they came from, and the apps' pointer not touched
+  assert.equal(index.checked_at, pointer.checked_at);
+  assert.equal(index.count, 1300);
+  assert.deepEqual(await w.pointer(), pointer);
+  const ready = await readyPages(w.env, w.clock);
+  assert.equal((await ready.track('4500')).title, 'قصيدة 4500');
+  // Once made they are left alone while it refuses
+  const puts = w.r2.puts.length;
+  await assert.rejects(w.run(), /402/);
+  assert.equal(w.r2.puts.length, puts);
+  // The database back: made anew, with the dates
+  db.get = get;
+  assert.equal((await w.run()).rebuilt, true);
+  assert.equal((await (await readyPages(w.env, w.clock)).track('4500')).created_at, '2026-01-01');
+});
+
+test('aSiteNotYetPublishedWithTheEdgePagesFilesIsSentNone', async () => {
+  const db = database(manyRows());
+  const w = workflowWorld(db);
+  const real = HANDLERS.GET;
+  HANDLERS.GET = async (context) => { const { pages, ...rest } = await (await real(context)).json(); void pages; return Response.json(rest); };
+  try {
+    assert.equal((await w.run()).rebuilt, true);
+    assert.equal(await w.pages(), null);
+    assert.equal((await w.pointer()).tracks.count, 1300);
+  } finally { HANDLERS.GET = real; }
 });
 
 // ---------- The workflow ----------

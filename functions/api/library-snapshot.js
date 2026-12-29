@@ -4,8 +4,9 @@
 // GitHub's OpenID Connect token (cloudflare/github-oidc.js); nothing else may
 // ask.
 //
-// GET                      → { pointer, changed_at }  (the current pointer and the
-//                            site's last change, read from the bucket itself)
+// GET                      → { pointer, changed_at, pages }  (the current pointer, the
+//                            site's last change and the edge pages' index
+//                            (cloudflare/ready_pages.js), read from the bucket itself)
 // PUT ?name=tracks-….json  body: the file; header x-content-sha256: its SHA-256.
 //                          R2 checks the SHA-256 itself and refuses a file that
 //                          doesn't match; a file is written once, never replaced.
@@ -13,12 +14,15 @@
 //                          they are checked again (names, sizes, SHA-256, and no
 //                          far fewer tracks than before unless forced); then only
 //                          the newest three of each file stay in the bucket.
+// POST { pages }           → the same for the edge pages' files and their index;
+//                          the pointer stays as it is.
 import { json } from '../../cloudflare/server-api.js';
 import { githubWorkflowCaller } from '../../cloudflare/github-oidc.js';
 import {
-  PREFIX, POINTER_KEY, CHANGED_KEY, MAX_FILE_BYTES, IMMUTABLE, POINTER_CACHE, JSON_TYPE,
+  PREFIX, POINTER_KEY, CHANGED_KEY, MAX_FILE_BYTES, IMMUTABLE, POINTER_CACHE, JSON_TYPE, XML_TYPE, KEEP_VERSIONS,
   parseFileName, fileName, isSha, checkPointer, oldFiles,
 } from '../../cloudflare/library_snapshot.js';
+import { PAGES_KEY, checkPages, cleanPages } from '../../cloudflare/ready_pages.js';
 
 const WORKFLOW = {
   audience: 'soutalahzan-library-snapshot',
@@ -42,8 +46,8 @@ async function readJson(env, key) {
 export async function onRequestGet({ request, env }) {
   const refused = await allowed(request, env);
   if (refused) return refused;
-  const [pointer, changed] = await Promise.all([readJson(env, POINTER_KEY), readJson(env, CHANGED_KEY)]);
-  return json({ pointer, changed_at: typeof changed?.at === 'string' ? changed.at : null });
+  const [pointer, changed, pages] = await Promise.all([POINTER_KEY, CHANGED_KEY, PAGES_KEY].map((key) => readJson(env, key)));
+  return json({ pointer, changed_at: typeof changed?.at === 'string' ? changed.at : null, pages });
 }
 
 export async function onRequestPut({ request, env }) {
@@ -66,7 +70,7 @@ export async function onRequestPut({ request, env }) {
   try {
     await env.R2.put(key, request.body, {
       sha256: sha,
-      httpMetadata: { contentType: JSON_TYPE, cacheControl: IMMUTABLE },
+      httpMetadata: { contentType: parsed.kind === 'sitemap' ? XML_TYPE : JSON_TYPE, cacheControl: IMMUTABLE },
       customMetadata: { sha256: sha },
     });
   } catch (err) {
@@ -89,32 +93,52 @@ function cleanPointer(p) {
   };
 }
 
+/** Why the files [named] ({ sha256, bytes } by kind) are not in the bucket as they say, or null */
+async function notWritten(env, named, kinds) {
+  for (const kind of kinds) {
+    const f = named[kind];
+    const object = await env.R2.head(PREFIX + fileName(kind, f.sha256));
+    if (!object) return `${kind}: file not written`;
+    if (object.size !== f.bytes || object.customMetadata?.sha256 !== f.sha256) return `${kind}: file differs`;
+  }
+  return null;
+}
+
+const APPS_FILES = ['tracks', 'reciters'];
+const PAGES_FILES = ['pages', 'sitemap'];
+
+async function movePages(env, sent) {
+  const problem = checkPages(sent) || await notWritten(env, sent, PAGES_FILES);
+  if (problem) return json({ error: problem }, 422);
+  const previous = await readJson(env, PAGES_KEY);
+  const index = cleanPages(sent);
+  await env.R2.put(PAGES_KEY, JSON.stringify(index), { httpMetadata: { contentType: JSON_TYPE, cacheControl: POINTER_CACHE } });
+  return json({ ok: true, tracks: index.count, removed: await removeOld(env, [index, previous], PAGES_FILES) });
+}
+
 export async function onRequestPost({ request, env }) {
   const refused = await allowed(request, env);
   if (refused) return refused;
   const body = await request.json().catch(() => null);
+  if (body?.pages) return movePages(env, body.pages);
   const force = body?.force === true;
   const previous = await readJson(env, POINTER_KEY);
   const problem = checkPointer(body?.pointer, previous, { force });
   if (problem) return json({ error: problem }, 422);
   const pointer = cleanPointer(body.pointer);
 
-  for (const kind of ['tracks', 'reciters']) {
-    const f = pointer[kind];
-    const object = await env.R2.head(PREFIX + fileName(kind, f.sha256));
-    if (!object) return json({ error: `${kind}: file not written` }, 422);
-    if (object.size !== f.bytes || object.customMetadata?.sha256 !== f.sha256) return json({ error: `${kind}: file differs` }, 422);
-  }
+  const missing = await notWritten(env, pointer, APPS_FILES);
+  if (missing) return json({ error: missing }, 422);
 
   await env.R2.put(POINTER_KEY, JSON.stringify(pointer), { httpMetadata: { contentType: JSON_TYPE, cacheControl: POINTER_CACHE } });
-  const removed = await removeOld(env, [pointer, previous]);
+  const removed = await removeOld(env, [pointer, previous], APPS_FILES);
   return json({ ok: true, tracks: pointer.tracks.count, reciters: pointer.reciters.count, removed });
 }
 
 // Of each file, only the newest three stay (the ones the current and previous
 // pointers name always among them: an app that has just read the previous
 // pointer still finds its files); the rest are removed
-async function removeOld(env, pointers) {
+async function removeOld(env, pointers, kinds) {
   const objects = [];
   let cursor;
   do {
@@ -122,7 +146,7 @@ async function removeOld(env, pointers) {
     objects.push(...page.objects);
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
-  const old = oldFiles(objects, pointers);
+  const old = oldFiles(objects, pointers, KEEP_VERSIONS, kinds);
   for (let i = 0; i < old.length; i += 1000) await env.R2.delete(old.slice(i, i + 1000));
   return old.length;
 }

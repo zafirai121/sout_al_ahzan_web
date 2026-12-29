@@ -11,6 +11,11 @@
 //     fewer than before, only the allowed columns, …) and only then uploads the
 //     files (R2 checks their SHA-256) and moves the pointer. Anything wrong:
 //     the previous files stay, and the run says why.
+//  5. From the same rows, the files the site's edge pages read
+//     (cloudflare/ready_pages.js: the sitemap, each reciter's tracks), under
+//     their own index, after the apps' files and whatever becomes of these.
+//     While the database refuses and there are none in step with the apps'
+//     files, they are made from those.
 //
 // It reads with the publishable key, so only what anyone may read goes in.
 // It prints counts, sizes and hashes only.
@@ -27,6 +32,7 @@ import {
   TRACK_COLUMNS, RECITER_COLUMNS, pick, sha256Hex, contentHash, checkTracks, checkReciters,
   decide, keepsFiles, fileName, fileUrl,
 } from '../cloudflare/library_snapshot.js';
+import { makePages } from '../cloudflare/ready_pages.js';
 
 const SITE = process.env.SITE || 'https://web.soutalahzan.com';
 const AUDIENCE = 'soutalahzan-library-snapshot';
@@ -73,29 +79,34 @@ const counted = async (get, path) => {
 
 /**
  * Every public track, newest first, a thousand at a time from the last id
- * read (a track added meanwhile can't shift the pages), and how many the
- * database counts up to the newest one read.
+ * read (a track added meanwhile can't shift the pages), how many the
+ * database counts up to the newest one read, and when each was added (for the
+ * edge pages' files alone: never among the rows).
  */
 export async function readTracks(get) {
   const rows = [];
+  const created = new Map();
   let before = null;
   for (;;) {
-    const { rows: page } = await get(`audio_library?select=${TRACK_COLUMNS.join(',')}&order=id.desc&limit=${PAGE}${before ? `&id=lt.${before}` : ''}`);
+    const { rows: page } = await get(`audio_library?select=${TRACK_COLUMNS.join(',')},created_at&order=id.desc&limit=${PAGE}${before ? `&id=lt.${before}` : ''}`);
     rows.push(...page.map((r) => pick(r, TRACK_COLUMNS)));
+    for (const r of page) created.set(r.id, r.created_at ?? null);
     if (page.length < PAGE) break;
     before = page[page.length - 1].id;
   }
   const expected = rows.length ? await counted(get, `audio_library?select=id&id=lte.${rows[0].id}`) : 0;
-  return { rows, expected };
+  return { rows, expected, created };
 }
 
 export async function readReciters(get) {
   const rows = [];
+  const created = new Map();
   let after = 0;
   for (;;) {
-    const { rows: page } = await get(`reciters?select=${RECITER_COLUMNS.join(',')}&order=id.asc&limit=${PAGE}&id=gt.${after}`);
+    const { rows: page } = await get(`reciters?select=${RECITER_COLUMNS.join(',')},created_at&order=id.asc&limit=${PAGE}&id=gt.${after}`);
     rows.push(...page.map((r) => pick(r, RECITER_COLUMNS)));
-    if (page.length < PAGE) return rows;
+    for (const r of page) created.set(r.id, r.created_at ?? null);
+    if (page.length < PAGE) return { rows, created };
     after = page[page.length - 1].id;
   }
 }
@@ -162,34 +173,75 @@ const mb = (n) => `${(n / 1024 / 1024).toFixed(2)} MB`;
  */
 export async function readChecked(get, previous, force, pause = 10000) {
   for (let attempt = 1; ; attempt++) {
-    const [{ rows: tracks, expected }, reciters] = await Promise.all([readTracks(get), readReciters(get)]);
+    const [{ rows: tracks, expected, created }, { rows: reciters, created: recitersCreated }] = await Promise.all([readTracks(get), readReciters(get)]);
     const problem = checkTracks(tracks, { expected, previousCount: previous?.tracks?.count || 0, force })
       || checkReciters(reciters, { previousCount: previous?.reciters?.count || 0, force });
-    if (!problem) return { tracks, reciters };
+    if (!problem) return { tracks, reciters, created: { tracks: created, reciters: recitersCreated } };
     if (attempt === 2 || tracks.length === expected) throw new Refused(problem);
     console.log(`${problem}; reading again`);
     await wait(pause);
   }
 }
 
+/** The apps' files as they are, read back from where the apps read them */
+async function currentRows(pointer) {
+  const [tracks, reciters] = await Promise.all(['tracks', 'reciters'].map(async (kind) => {
+    const res = await patient(pointer[kind].url);
+    if (!res.ok) throw new Error(`${kind} file: ${res.status}`);
+    const body = new Uint8Array(await res.arrayBuffer());
+    if (await sha256Hex(body) !== pointer[kind].sha256) throw new Error(`${kind} file: not what its pointer says`);
+    return JSON.parse(new TextDecoder().decode(body));
+  }));
+  return { tracks, reciters };
+}
+
+const put = async (f) => {
+  const answer = await site('PUT', `?name=${f.name}`, { body: f.body, headers: { 'content-type': 'application/json', 'x-content-sha256': f.sha } });
+  console.log(`${f.name}: ${answer.stored ? 'uploaded' : 'already there'}`);
+};
+const post = (body) => site('POST', '', { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
+
+async function sendPages(made) {
+  for (const f of made.files) await put(f);
+  const answer = await post({ pages: made.index });
+  console.log(`edge pages' files in place: ${answer.tracks} tracks; ${answer.removed} old files removed`);
+}
+
 export async function run({ force = false, dryRun = '', now = Date.now, get = supabase() } = {}) {
-  const state = dryRun ? { pointer: null, changed_at: null } : await current();
-  const pointer = state.pointer;
+  const state = dryRun ? { pointer: null, changed_at: null, pages: null } : await current();
+  const { pointer, pages } = state;
+  // The edge pages' files not in step with the apps' (never made, or not put in place that time);
+  // a site from before them (it says nothing of them) is sent none
+  const behind = pages !== undefined && (!pages || pages.content_hash !== pointer?.content_hash);
   let probed = null;
   if (pointer && !force) probed = await probe(get, pointer.tracks.max_id).catch(() => null);
   const decision = decide({ pointer, probe: probed, changedAt: state.changed_at, now: now(), force });
   console.log(`files: ${pointer ? `${pointer.tracks.count} tracks, read ${pointer.generated_at}, checked ${pointer.checked_at}` : 'none yet'}`);
   console.log(`decision: ${decision.rebuild ? 'read again' : 'keep'} (${decision.reason})`);
-  if (!decision.rebuild) return { rebuilt: false, reason: decision.reason };
+  if (!decision.rebuild && !behind) return { rebuilt: false, reason: decision.reason };
 
   const startedAt = new Date(now()).toISOString();
-  const { tracks, reciters } = await readChecked(get, pointer, force);
+  let read;
+  try {
+    read = await readChecked(get, pointer, force);
+  } catch (err) {
+    if (!(err instanceof Refused) && behind && pointer) {
+      console.log('the edge pages\' files made from the apps\' ones');
+      await sendPages(await makePages({ ...await currentRows(pointer), created: null, contentHash: pointer.content_hash, checkedAt: pointer.checked_at }));
+    }
+    throw err;
+  }
+  const { tracks, reciters, created } = read;
   const hash = await contentHash(tracks, reciters);
   console.log(`read: ${tracks.length} tracks (newest ${tracks[0].id}), ${reciters.length} reciters`);
 
+  const makeOurs = () => makePages({ tracks, reciters, created, contentHash: hash, checkedAt: startedAt });
+
   if (!dryRun && keepsFiles(pointer, hash, now())) {
-    const answer = await site('POST', '', { body: JSON.stringify({ pointer: { ...pointer, checked_at: startedAt }, force }), headers: { 'content-type': 'application/json' } });
+    const answer = await post({ pointer: { ...pointer, checked_at: startedAt }, force });
     console.log(`unchanged but for listen counts: the same files, checked now (${answer.tracks} tracks)`);
+    if (behind) await sendPages(await makeOurs());
+    else if (pages) await post({ pages: { ...pages, checked_at: startedAt } });
     return { rebuilt: false, reason: 'checked' };
   }
 
@@ -213,16 +265,17 @@ export async function run({ force = false, dryRun = '', now = Date.now, get = su
     mkdirSync(dryRun, { recursive: true });
     for (const f of Object.values(files)) writeFileSync(join(dryRun, f.name), f.body);
     writeFileSync(join(dryRun, 'latest.json'), JSON.stringify(next, null, 2));
+    const made = await makeOurs();
+    for (const f of made.files) writeFileSync(join(dryRun, f.name), f.body);
+    writeFileSync(join(dryRun, 'pages.json'), JSON.stringify(made.index));
     console.log(`dry run: written into ${dryRun}, nothing sent`);
     return { rebuilt: true, pointer: next };
   }
 
-  for (const f of Object.values(files)) {
-    const answer = await site('PUT', `?name=${f.name}`, { body: f.body, headers: { 'content-type': 'application/json', 'x-content-sha256': f.sha } });
-    console.log(`${f.name}: ${answer.stored ? 'uploaded' : 'already there'}`);
-  }
-  const answer = await site('POST', '', { body: JSON.stringify({ pointer: next, force }), headers: { 'content-type': 'application/json' } });
+  for (const f of Object.values(files)) await put(f);
+  const answer = await post({ pointer: next, force });
   console.log(`pointer moved: ${answer.tracks} tracks, ${answer.reciters} reciters; ${answer.removed} old files removed`);
+  if (pages !== undefined) await sendPages(await makeOurs());
   return { rebuilt: true, pointer: next };
 }
 
