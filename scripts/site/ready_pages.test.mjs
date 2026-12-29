@@ -124,7 +124,7 @@ test('theReciterPageIsTheSameWithNothingAsked', async () => {
   // No track of theirs in the files, or not in them at all: the database says whether there is such a page
   const empty = await edge();
   assert.equal((await empty.open(reciterGet, '/reciter?id=16')).status, 404);
-  assert.equal((await empty.open(reciterGet, '/reciter?id=999')).status, 404);
+  assert.equal((await empty.open(reciterGet, '/reciter?id=3')).status, 404);
   assert.ok(empty.asked.length >= 2);
 });
 

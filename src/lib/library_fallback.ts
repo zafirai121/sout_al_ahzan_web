@@ -17,7 +17,9 @@ type Table = 'audio_library' | 'reciters';
 export type LibraryFiles = Record<Table, Row[]>;
 /** Whether a row passes; null: not known (a comparison with nothing, as in SQL) */
 type Test = (row: Row) => boolean | null;
-type Plan = (files: LibraryFiles) => { rows: Row[]; from: number; total: number };
+type Found = { rows: Row[]; from: number; total: number };
+/** null: the files can't tell */
+type Plan = (files: LibraryFiles) => Found | null;
 
 const POINTER_URL = 'https://soutalahzan.com/library/v1/latest.json';
 const POINTER_BUCKET_MS = 5 * 60 * 1000; // Cloudflare's copy of the pointer is never older than this
@@ -174,7 +176,10 @@ function planOf(url: URL, headers: Headers): Plan | null {
     from = Number(range[1]);
     most = Math.min(most, Number(range[2]) - from + 1);
   }
+  const id = Number(/^eq\.(\d+)$/.exec(url.searchParams.get('id') ?? '')?.[1]);
   return (files) => {
+    // One added since the files were made: not known, rather than not there
+    if (id > files[table].reduce((newest, row) => Math.max(newest, Number(row.id)), 0)) return null;
     const found = files[table].filter((row) => tests.every((test) => test(row) === true));
     if (sort) found.sort(sort);
     const rows = found.slice(from, from + most).map((row) => Object.fromEntries(columns.map((c) => [c, row[c] ?? null])));
@@ -188,7 +193,7 @@ export function answerFromFiles(files: LibraryFiles, url: URL, headers = new Hea
 }
 
 /** As PostgREST writes an answer: the range and the count, one row alone when asked for one */
-function written({ rows, from, total }: ReturnType<Plan>, method: string, headers: Headers): Response {
+function written({ rows, from, total }: Found, method: string, headers: Headers): Response {
   const counted = /count=exact/.test(headers.get('prefer') ?? '') ? String(total) : '*';
   const head = {
     'content-type': 'application/json; charset=utf-8',
@@ -253,7 +258,8 @@ export function withLibraryFallback(fetcher: typeof fetch, read: () => Promise<L
     const headers = new Headers(init?.headers);
     const plan = planOf(new URL(String(input)), headers);
     const files = plan && await read().catch(() => null);
-    if (plan && files) return written(plan(files), method, headers);
+    const found = plan && files && plan(files);
+    if (found) return written(found, method, headers);
     if (res) return res;
     throw failure;
   };

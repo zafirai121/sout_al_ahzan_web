@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { WARN_AT, monthly, watch } from '../usage-watch.mjs';
+import { FAIL_AT, WARN_AT, monthly, watch } from '../usage-watch.mjs';
 import { coverLinks } from '../library-covers.mjs';
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
@@ -36,7 +36,11 @@ test('aDayThatWouldUseUpTheMonthsAllowanceFailsTheRunBeforeItDoes', async () => 
   const day = (rows) => [{ client: 'android', requests: '300', rows: String(rows) }, { client: 'site', requests: 9, rows: 1000 }];
   const quiet = await said({ clients: day(300_000) });
   assert.equal(quiet.ok, true);
-  assert.doesNotMatch(quiet.lines.join('\n'), /::error::/);
+  assert.doesNotMatch(quiet.lines.join('\n'), /::error::|::warning::/);
+  // Within the allowance but not by much: said in the run, no mail every day for it
+  const near = await said({ clients: day(1_300_000) });
+  assert.equal(near.ok, true);
+  assert.match(near.lines.join('\n'), /::warning::.*قريب من الحد/);
   const heavy = await said({ clients: day(1_700_000) });
   assert.equal(heavy.ok, false);
   const text = heavy.lines.join('\n');
@@ -45,8 +49,8 @@ test('aDayThatWouldUseUpTheMonthsAllowanceFailsTheRunBeforeItDoes', async () => 
   assert.match(text, /تطبيق أندرويد: 1,700,000 صف/);
   assert.ok(text.indexOf('تطبيق أندرويد') < text.indexOf('الموقع:'));
   // The line is drawn below the allowance itself, not at it
-  assert.ok(WARN_AT < 5 && WARN_AT >= 3);
-  assert.ok(monthly(1_170_000) > WARN_AT && monthly(1_000_000) < WARN_AT);
+  assert.ok(WARN_AT < FAIL_AT && FAIL_AT < 5);
+  assert.ok(monthly(1_600_000) > FAIL_AT && monthly(1_400_000) < FAIL_AT);
 });
 
 test('onlyTheLastDaysLogsAreAskedWithTheReadingKey', async () => {

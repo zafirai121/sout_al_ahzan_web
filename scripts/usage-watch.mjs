@@ -22,7 +22,9 @@ const LOGS = `https://api.supabase.com/v1/projects/${PROJECT}/analytics/endpoint
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const ALLOWANCE_GB = 5; // the free plan's, a month
-export const WARN_AT = 3.5; // GB a month at the last day's rate
+// GB a month at the last day's rate: from the first it is said in the run, from the second the run fails
+export const WARN_AT = 3.5;
+export const FAIL_AT = 4.5;
 // A row as it leaves compressed, from 2026-12-28: some 170 MB for some 1.7 million rows
 const BYTES_A_ROW = 100;
 
@@ -70,6 +72,7 @@ export async function watch({ fetcher = fetch, token = '', now = Date.now() } = 
   lines.push(`آخر 24 ساعة: ${number(rows)} صف، نحو ${number((rows * BYTES_A_ROW) / 1e6)} ميغابايت. بهذا المعدل: نحو ${month.toFixed(1)} غيغابايت في الشهر من ${ALLOWANCE_GB}.`);
   for (const c of clients) lines.push(`  ${c.name}: ${number(c.rows)} صف في ${number(c.requests)} طلب`);
   if (month < WARN_AT) return end(true);
+  if (month < FAIL_AT) return end(true, `::warning::الاستهلاك قريب من الحد: نحو ${month.toFixed(1)} من ${ALLOWANCE_GB} غيغابايت في الشهر (تقدير). الأكثر قراءة: ${clients[0].name}.`);
   return end(false, `::error::الاستهلاك مرتفع: نحو ${month.toFixed(1)} غيغابايت في الشهر من ${ALLOWANCE_GB} (تقدير). إن استمر فقد تتوقف قاعدة البيانات قبل نهاية الشهر. الأكثر قراءة: ${clients[0].name}. راجع صفحة Usage في Supabase.`);
 }
 

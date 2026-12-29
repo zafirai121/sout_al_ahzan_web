@@ -130,6 +130,15 @@ test('aQuestionTheFilesCannotAnswerKeepsTheDatabasesRefusal', async () => {
   }
 });
 
+test('aTrackAddedSinceTheFilesIsNotSaidToBeMissing', async () => {
+  const { client } = pages();
+  const since = await client.from('audio_library').select('id').eq('id', 10).maybeSingle();
+  assert.match(since.error.message, /exceed_egress_quota/);
+  // Older than the newest and not among them: gone
+  const gone = await client.from('audio_library').select('id').eq('id', 4).maybeSingle();
+  assert.deepEqual([gone.data, gone.error], [null, null]);
+});
+
 test('writesAndEveryOtherTableAreNeverAnsweredHere', async () => {
   const p = pages();
   for (const q of [
