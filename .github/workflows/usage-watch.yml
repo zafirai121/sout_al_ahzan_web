@@ -1,0 +1,36 @@
+name: Usage watch
+
+# Whether the database is refusing (its monthly allowance used up), and whether
+# the last day's reading would use the month's up (scripts/usage-watch.mjs). A
+# run that fails is written about to the owner by GitHub. The second needs
+# SUPABASE_LOGS_TOKEN in the repository's secrets: a Supabase access token for
+# this project alone with Logs set to "Read only". Without it only the first is
+# looked at, and the run says so.
+on:
+  schedule:
+    - cron: '17 5,17 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: usage-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/usage-watch.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Look at the database's use
+        env:
+          SUPABASE_LOGS_TOKEN: ${{ secrets.SUPABASE_LOGS_TOKEN }}
+        run: node scripts/usage-watch.mjs

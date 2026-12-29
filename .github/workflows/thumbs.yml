@@ -11,6 +11,7 @@ on:
     paths:
       - '.github/workflows/thumbs.yml'
       - 'scripts/thumbs.mjs'
+      - 'scripts/library-covers.mjs'
       - 'functions/api/thumbs.js'
       - 'scripts/link-reciters.mjs'
       - 'functions/api/link-reciter.js'
@@ -39,7 +40,7 @@ jobs:
       - name: sharp
         run: mkdir -p /tmp/thumbs && cd /tmp/thumbs && npm init -y >/dev/null && npm i sharp@0.33.5 >/dev/null
       - name: Make the missing small copies
-        run: cp scripts/thumbs.mjs /tmp/thumbs/ && node /tmp/thumbs/thumbs.mjs
+        run: cp scripts/thumbs.mjs scripts/library-covers.mjs /tmp/thumbs/ && node /tmp/thumbs/thumbs.mjs
       - name: Put new tracks on their reciters' pages
         if: always()
         run: node scripts/link-reciters.mjs

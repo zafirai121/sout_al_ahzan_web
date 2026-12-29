@@ -48,7 +48,7 @@ async function edge({ ready = true, checkedAt = Date.now() - 60_000, refuses = f
     r2.add(PAGES_KEY, JSON.stringify(index));
   }
   const asked = [];
-  globalThis.fetch = async (url, init) => {
+  globalThis.fetch = async (url) => {
     const u = new URL(String(url));
     assert.equal(u.origin, DB);
     asked.push(decodeURIComponent(u.pathname.split('/').pop() + u.search));

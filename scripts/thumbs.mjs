@@ -5,11 +5,10 @@
 // thumbs.yml; needs sharp and a GitHub Actions OpenID Connect token
 // (id-token: write).
 import sharp from 'sharp';
+import { coverLinks } from './library-covers.mjs';
 
 const SITE = 'https://web.soutalahzan.com';
 const OWN = 'https://soutalahzan.com/';
-const SUPABASE = 'https://ckhtndmrcypkqrpjlzli.supabase.co/rest/v1';
-const KEY = 'sb_publishable_8jeopxp1S7VUh8hj0B6syA_4rSIaJuN';
 const AUDIENCE = 'soutalahzan-thumbs';
 // Smallest first, the 640 copy last: an endpoint from before the sizes stores
 // any size as the 640 one, so the 640 copy written last is the right one
@@ -29,19 +28,6 @@ async function bearer() {
   token = (await res.json()).value;
   tokenAt = Date.now();
   return token;
-}
-
-async function rows(table) {
-  const out = [];
-  for (let from = 0; ; from += 1000) {
-    const res = await fetch(`${SUPABASE}/${table}?select=image_url&order=id.asc`, {
-      headers: { apikey: KEY, authorization: `Bearer ${KEY}`, range: `${from}-${from + 999}` },
-    });
-    if (!res.ok) throw new Error(`${table}: ${res.status}`);
-    const page = await res.json();
-    out.push(...page);
-    if (page.length < 1000) return out;
-  }
 }
 
 // Our covers, each once, as fetchable (percent-encoded) URLs, with their keys
@@ -82,8 +68,7 @@ async function existing(size) {
   }
 }
 
-const links = [...(await rows('audio_library')), ...(await rows('reciters'))].map((r) => r.image_url);
-const covers = ourCovers(links);
+const covers = ourCovers(await coverLinks());
 const done = new Map();
 for (const size of SIZES) done.set(size, await existing(size));
 // Each cover with the sizes it still lacks
