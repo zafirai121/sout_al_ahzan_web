@@ -3,7 +3,10 @@
 // as links search engines can follow to each track. Parameterized &album=... views
 // always return 200 for existing reciters with an explicit canonical -> /reciter?id=<ID>
 // (without noindex, avoiding conflicting canonical + noindex signals).
+// The reciter and their tracks as the library's job made them ready
+// (cloudflare/ready_pages.js), the database asked only for what is not there.
 import { SITE_URL, SITE_NAME, query, isValidId, withSeo } from '../cloudflare/seo.js';
+import { readyPages } from '../cloudflare/ready_pages.js';
 import { reciterContent } from '../cloudflare/seo-pages.js';
 import { shownTitle } from '../cloudflare/titles.js';
 import { sendPhoneOn, varyOnUserAgent } from '../cloudflare/phone.js';
@@ -21,6 +24,34 @@ async function all(path) {
   }
 }
 
+/** The reciter and their tracks from the ready files, when there are any tracks of theirs in them */
+async function kept(ready, id) {
+  const reciter = await ready?.reciter(id);
+  return reciter?.tracks.length ? { rows: [reciter], tracks: reciter.tracks } : null;
+}
+
+/**
+ * { rows: the reciter's row or none, tracks }; either null: the database did
+ * not answer (not "no tracks").
+ */
+async function readReciter(id, env) {
+  const ready = await readyPages(env);
+  const today = ready?.fresh ? await kept(ready, id) : null;
+  if (today) return today;
+  const [rows, byId] = await Promise.all([
+    query(`reciters?id=eq.${id}&select=id,name,image_url`, HOUR).catch(() => null),
+    all(`audio_library?reciter_id=eq.${id}&select=id,title,album&order=id.asc`).catch(() => null),
+  ]);
+  const name = rows?.[0]?.name?.trim();
+  // Older uploads may carry only the name
+  const byName = byId?.length || !name
+    ? null
+    : await all(`audio_library?reciter_name=eq.${encodeURIComponent(name)}&select=id,title,album&order=id.asc`).catch(() => null);
+  const tracks = byId?.length ? byId : byName?.length ? byName : byId === null || byName === null ? null : [];
+  // The database failed: the ready files however old, before saying so
+  return ((rows === null || (name && tracks === null)) && await kept(ready, id)) || { rows, tracks };
+}
+
 // A phone is sent on to the web app at once, before the page asks the database
 // for anything (cloudflare/phone.js: a whole phone browser only; anything in
 // doubt gets the page, whose own script still sends a phone on). Every answer
@@ -29,16 +60,14 @@ export async function onRequestGet(context) {
   return sendPhoneOn(context.request, 'reciter') || varyOnUserAgent(await reciterPage(context));
 }
 
-async function reciterPage({ request, next }) {
+async function reciterPage({ request, env, next }) {
   const reqUrl = new URL(request.url);
   const id = reqUrl.searchParams.get('id');
 
   // The page, the reciter and their tracks side by side: the id is all they need
-  const [response, rows, byId] = await Promise.all([
+  const [response, { rows, tracks: found }] = await Promise.all([
     next(),
-    isValidId(id) ? query(`reciters?id=eq.${id}&select=id,name,image_url`, HOUR).catch(() => null) : null,
-    // null: the database did not answer (not "no tracks")
-    isValidId(id) ? all(`audio_library?reciter_id=eq.${id}&select=id,title,album&order=id.asc`).catch(() => null) : [],
+    isValidId(id) ? readReciter(id, env) : { rows: null, tracks: null },
   ]);
   if (!response.headers.get('content-type')?.includes('text/html')) {
     return response;
@@ -80,11 +109,6 @@ async function reciterPage({ request, next }) {
   const name = reciter.name.trim();
   // Always canonicalize to the clean reciter URL (even when &album=... is present)
   const url = `${SITE_URL}/reciter?id=${reciter.id}`;
-  // Older uploads may carry only the name
-  const byName = byId?.length
-    ? null
-    : await all(`audio_library?reciter_name=eq.${encodeURIComponent(name)}&select=id,title,album&order=id.asc`).catch(() => null);
-  const found = byId?.length ? byId : byName?.length ? byName : byId === null || byName === null ? null : [];
   // A page no track is on (both asked, both answered: none), as one left behind when a
   // reciter's name was written anew: not a page for search engines to keep
   if (found !== null && !found.length) {

@@ -1,7 +1,11 @@
 // /track?id=123 — inject the track's own distinct title/description/image,
 // MusicRecording + BreadcrumbList JSON-LD, and semantic SSR HTML into the page
 // so search engines see a rich, unique page for every track and reach neighbours.
+// The database is asked for the track's own row; the tracks around it come from
+// what the library's job made ready (cloudflare/ready_pages.js), and so does the
+// row itself, without its words, while the database refuses.
 import { SITE_URL, SITE_NAME, query, isValidId, withSeo, categoryName, categorySlug } from '../cloudflare/seo.js';
+import { readyPages } from '../cloudflare/ready_pages.js';
 import { arabicDate, isoDuration, trackAbout, trackContent, trackTitle } from '../cloudflare/seo-pages.js';
 import { shownTitle } from '../cloudflare/titles.js';
 import { sendPhoneOn, varyOnUserAgent } from '../cloudflare/phone.js';
@@ -14,6 +18,18 @@ const HOUR = 3600;
 // A track's own row, kept at the edge this long (the page in the browser reads it fresh)
 const TEN_MINUTES = 600;
 
+/** The tracks around one, from all of its reciter's (the oldest first): what the queries below ask the database for */
+function around(tracks, track, album) {
+  const others = tracks.filter((t) => t.id !== track.id);
+  const byCount = (a, b) => (b.listen_count ?? -1) - (a.listen_count ?? -1) || b.id - a.id;
+  return [
+    album ? others.filter((t) => t.album === album).slice(0, RELEASE) : [],
+    others.filter((t) => t.id < track.id).slice(-AROUND).reverse(),
+    others.filter((t) => t.id > track.id).slice(0, AROUND),
+    [...others].sort(byCount).slice(0, POPULAR + 2 * AROUND),
+  ];
+}
+
 // A phone is sent on to the web app at once, before the page asks the database
 // for anything (cloudflare/phone.js: a whole phone browser only; anything in
 // doubt gets the page, whose own script still sends a phone on). Every answer
@@ -22,12 +38,13 @@ export async function onRequestGet(context) {
   return sendPhoneOn(context.request, 'track') || varyOnUserAgent(await trackPage(context));
 }
 
-async function trackPage({ request, next }) {
+async function trackPage({ request, env, next }) {
   const id = new URL(request.url).searchParams.get('id');
   // The page and its track side by side: the id is all both need
-  const [response, rows] = await Promise.all([
+  const [response, live, ready] = await Promise.all([
     next(),
     isValidId(id) ? query(`audio_library?id=eq.${id}&select=${COLUMNS}`, TEN_MINUTES).catch(() => null) : null,
+    isValidId(id) ? readyPages(env) : null,
   ]);
   if (!response.headers.get('content-type')?.includes('text/html')) {
     return response;
@@ -42,6 +59,8 @@ async function trackPage({ request, next }) {
       status: 404,
     });
   }
+  const kept = live === null ? await ready?.track(id) : null;
+  const rows = kept ? [kept] : live;
   if (rows === null) {
     // Transient Supabase failure: return 503 with Retry-After + canonical so search
     // engines retry later instead of indexing an empty 200 HTML shell without canonical.
@@ -86,8 +105,10 @@ async function trackPage({ request, next }) {
   const reciterId = track.reciter_id ?? null;
   const same = reciterId ? `reciter_id=eq.${reciterId}` : `reciter_name=eq.${encodeURIComponent(artist)}`;
   const list = (path) => query(`audio_library?${same}&${path}&select=id,title`, HOUR).catch(() => []);
-  const [reciterRows, release, before, after, popular] = artist
-    ? await Promise.all([
+  const reciter = artist && reciterId && (ready?.fresh || kept) ? await ready.reciter(reciterId) : null;
+  const [reciterRows, release, before, after, popular] = reciter
+    ? [[reciter], ...around(reciter.tracks, track, album)]
+    : artist ? await Promise.all([
       reciterId
         ? query(`reciters?id=eq.${reciterId}&select=id`, HOUR).catch(() => [])
         : query(`reciters?name=eq.${encodeURIComponent(artist)}&select=id&limit=1`, HOUR).catch(() => []),

@@ -26,6 +26,9 @@
 // the library again; tracks added straight into the database are seen by
 // their ids, and everything else by the full reading every few hours.
 //
+// Beside them, the same job writes what the site's own edge pages need
+// (cloudflare/ready_pages.js): files of the same kind, under an index of their own.
+//
 // Each time the pointer moves, the bucket keeps only the newest three of each
 // file (the ones the current and previous pointers name always among them) and
 // removes the rest, so old versions never pile up.
@@ -53,30 +56,31 @@ export const IMMUTABLE = 'public, max-age=31536000, immutable';
 export const POINTER_CACHE = 'public, max-age=60';
 export const JSON_TYPE = 'application/json; charset=utf-8';
 
-const FILE_NAME = /^(tracks|reciters)-([0-9a-f]{16})\.json$/;
+const FILE_NAME = /^(?:(tracks|reciters|pages)-([0-9a-f]{16})\.json|(sitemap)-([0-9a-f]{16})\.xml)$/;
 const SHA = /^[0-9a-f]{64}$/;
 export const isSha = (v) => typeof v === 'string' && SHA.test(v);
 
-export const fileName = (kind, sha) => `${kind}-${sha.slice(0, 16)}.json`;
+export const fileName = (kind, sha) => `${kind}-${sha.slice(0, 16)}.${kind === 'sitemap' ? 'xml' : 'json'}`;
 export const fileUrl = (name) => `${PUBLIC_BASE}${PREFIX}${name}`;
 
 /** { kind, prefix } for a file's name as written here, otherwise null. */
 export function parseFileName(name) {
   const m = FILE_NAME.exec(String(name || ''));
-  return m ? { kind: m[1], prefix: m[2] } : null;
+  return m ? { kind: m[1] ?? m[3], prefix: m[2] ?? m[4] } : null;
 }
 
 /**
  * The keys of the files to remove from the bucket's [objects] ({ key, uploaded }):
  * of each kind all but [keep], the files [pointers] name (the current one first)
  * always among those kept, then the newest. Nothing else in the bucket is touched.
+ * [kinds]: the files the pointers are of.
  */
-export function oldFiles(objects, pointers, keep = KEEP_VERSIONS) {
+export function oldFiles(objects, pointers, keep = KEEP_VERSIONS, kinds = ['tracks', 'reciters']) {
   const named = [];
-  for (const p of pointers) for (const kind of ['tracks', 'reciters']) if (isSha(p?.[kind]?.sha256)) named.push(fileName(kind, p[kind].sha256));
+  for (const p of pointers) for (const kind of kinds) if (isSha(p?.[kind]?.sha256)) named.push(fileName(kind, p[kind].sha256));
   const rank = (name) => (named.includes(name) ? named.indexOf(name) : named.length);
   const remove = [];
-  for (const kind of ['tracks', 'reciters']) {
+  for (const kind of kinds) {
     const files = objects
       .filter((o) => typeof o?.key === 'string' && o.key.startsWith(PREFIX) && parseFileName(o.key.slice(PREFIX.length))?.kind === kind)
       .map((o) => ({ key: o.key, name: o.key.slice(PREFIX.length), at: o.uploaded instanceof Date ? o.uploaded.getTime() : 0 }));

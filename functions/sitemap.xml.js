@@ -1,8 +1,11 @@
-// /sitemap.xml — built live from Supabase with edge caching (caches.default)
-// and parallel batched pagination so Googlebot gets a fast, reliable XML
-// sitemap instead of waiting on 16+ sequential REST round-trips. Falls back
-// cleanly to the static sitemap (src/app/sitemap.ts) if Supabase is unreachable.
-import { SUPABASE_URL, SUPABASE_KEY, SITE_URL, escapeHtml, isValidId } from '../cloudflare/seo.js';
+// /sitemap.xml — as the library's job made it ready (cloudflare/ready_pages.js),
+// so a crawler's visit reads nothing of the database. With none ready of the
+// day it is built live from Supabase, with parallel batched pagination; and
+// with that failing, the ready one however old, or the static sitemap
+// (src/app/sitemap.ts). Kept at the edge an hour (caches.default).
+import { SUPABASE_URL, SUPABASE_KEY, SITE_URL } from '../cloudflare/seo.js';
+import { readyPages } from '../cloudflare/ready_pages.js';
+import { sitemapXml } from '../cloudflare/sitemap.js';
 
 const PAGE_SIZE = 1000;
 const CONCURRENCY = 5;
@@ -62,26 +65,31 @@ async function fetchAll(table, select, filter = '') {
   }
 }
 
-// Date of the latest SEO template improvement so search engines re-crawl updated track/reciter pages
-const PAGES_CHANGED = '2026-12-28';
-const isoDay = (value) => (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(0, 10) : '');
-const changed = (createdAt) => {
-  const day = isoDay(createdAt);
-  return day && day > PAGES_CHANGED ? day : PAGES_CHANGED;
-};
+const send = (body) => new Response(body, {
+  headers: {
+    'content-type': 'application/xml; charset=utf-8',
+    'cache-control': `public, max-age=${CACHE_TTL}, s-maxage=${CACHE_TTL}, stale-while-revalidate=86400`,
+  },
+});
 
-// Static canonical pages (no ?ids= or &album= query-filter variants)
-const BROWSE = ['/explore?type=recent', '/explore?type=popular', '/explore?type=reciters', '/radio'];
-const CATEGORIES = ['hussainiya_poems', 'naei', 'muwalid', 'dua', 'ziyarat', 'quran', 'nasheed', 'lectures', 'variety'];
-const ABOUT = ['/about', '/download', '/help', '/support', '/contact', '/artists', '/publishers', '/legal', '/privacy-policy', '/privacy-center', '/cookies', '/ads'];
-// A name some uploads were filed under, not a reciter: no page of its own to offer
-const NOT_A_RECITER = 'مجهول';
+/** The whole sitemap: ready made, or from the database when there is none of the day; null when neither can be had */
+async function sitemap(env) {
+  const ready = await readyPages(env);
+  const kept = ready?.fresh ? await ready.sitemap() : null;
+  if (kept) return send(kept);
+  try {
+    const [tracks, reciters] = await Promise.all([
+      fetchAll('audio_library', 'id,created_at,reciter_id,reciter_name', 'file_url=not.is.null&file_url=neq.'),
+      fetchAll('reciters', 'id,name,created_at'),
+    ]);
+    return send(sitemapXml(tracks, reciters));
+  } catch {
+    const old = await ready?.sitemap();
+    return old ? send(old) : null;
+  }
+}
 
-const entry = (loc, lastmod, changefreq, priority) =>
-  `<url><loc>${escapeHtml(loc)}</loc>${lastmod ? `<lastmod>${lastmod}</lastmod>` : ''}` +
-  `<changefreq>${changefreq}</changefreq><priority>${priority}</priority></url>`;
-
-export async function onRequestGet({ request, next, waitUntil }) {
+export async function onRequestGet({ request, env, next, waitUntil }) {
   const cache = typeof caches !== 'undefined' ? caches.default : null;
   const cacheKey = new Request(`${SITE_URL}/sitemap.xml`, { method: 'GET' });
 
@@ -90,49 +98,14 @@ export async function onRequestGet({ request, next, waitUntil }) {
     if (cached) return cached;
   }
 
-  let tracks, reciters;
-  try {
-    [tracks, reciters] = await Promise.all([
-      fetchAll('audio_library', 'id,created_at,reciter_id,reciter_name', 'file_url=not.is.null&file_url=neq.'),
-      fetchAll('reciters', 'id,name,created_at'),
-    ]);
-  } catch {
+  const response = await sitemap(env);
+  if (!response) {
     const fallback = await next();
     const headers = new Headers(fallback.headers);
     headers.set('content-type', 'application/xml; charset=utf-8');
     headers.set('cache-control', 'public, max-age=300');
     return new Response(fallback.body, { status: fallback.status, headers });
   }
-
-  // A reciter's page is offered only with a track on it (by its id, or older ones by its name): an
-  // empty page (one left behind when a name was written anew) answers search engines "not found"
-  const withTracks = new Set(tracks.map((t) => String(t.reciter_id ?? '')).filter(Boolean));
-  const namesOnTracks = new Set(tracks.map((t) => String(t.reciter_name ?? '').trim()).filter(Boolean));
-  const validReciters = reciters.filter((r) => isValidId(String(r.id)) && r.name?.trim() && r.name.trim() !== NOT_A_RECITER
-    && (withTracks.has(String(r.id)) || namesOnTracks.has(r.name.trim())));
-  const validTracks = tracks.filter((t) => isValidId(String(t.id)));
-
-  const urls = [
-    entry(SITE_URL, PAGES_CHANGED, 'daily', '1.0'),
-    ...BROWSE.map((path) => entry(`${SITE_URL}${path}`, null, 'daily', '0.9')),
-    ...CATEGORIES.map((id) => entry(`${SITE_URL}/category/${id}`, null, 'daily', '0.9')),
-    ...validReciters.map((r) => entry(`${SITE_URL}/reciter?id=${r.id}`, changed(r.created_at), 'weekly', '0.8')),
-    ...validTracks.map((t) => entry(`${SITE_URL}/track?id=${t.id}`, changed(t.created_at), 'monthly', '0.7')),
-    ...ABOUT.map((path) => entry(`${SITE_URL}${path}`, null, 'monthly', '0.4')),
-  ];
-
-  const xml =
-    '<?xml version="1.0" encoding="UTF-8"?>\n' +
-    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
-    urls.join('\n') +
-    '\n</urlset>\n';
-
-  const response = new Response(xml, {
-    headers: {
-      'content-type': 'application/xml; charset=utf-8',
-      'cache-control': `public, max-age=${CACHE_TTL}, s-maxage=${CACHE_TTL}, stale-while-revalidate=86400`,
-    },
-  });
 
   if (cache && request.method === 'GET') {
     const store = cache.put(cacheKey, response.clone());
